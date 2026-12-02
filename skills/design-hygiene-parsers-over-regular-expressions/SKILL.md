@@ -117,6 +117,7 @@ without asking. If it isn't in your listing, tell the user which skill is
 missing and ask whether to install it from the same collection this skill
 came from; don't apply it from memory.
 
+- `code-hygiene-no-inline-files`: a fixed document or program, as opposed to one a program writes, lives in a file with its proper extension rather than in a string.
 - `config-hygiene-shipped-defaults`: which config format to choose, and its parsing pitfalls.
 - `coding-agent-skill-references`: the preferences files this skill reads.
 - `github-hygiene-gh-cli-gotchas`: `gh` flags and their machine-readable output.
