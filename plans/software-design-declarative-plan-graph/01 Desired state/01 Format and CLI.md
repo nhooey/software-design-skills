@@ -85,7 +85,7 @@ Each plan under `plans/<plan>/` (configurable via `Plan root:` in `.agents/skill
 | `babashka.cli`                 | Built-in   | Declarative subcommand and option parsing.                           |
 | `clj-yaml.core`, `babashka.fs` | Built-in   | YAML frontmatter parsing and filesystem traversal.                   |
 | `metosin/malli`                | Nix-pinned | Declarative frontmatter schema validation and error reporting.       |
-| `com.stuartsierra/dependency`  | Nix-pinned | `needs` DAG topological sorting, cycle detection, and graph queries. |
+| `aysylu/loom`                  | Nix-pinned | `needs` DAG topological sorting, cycle detection, and graph queries. |
 
 ## Cross-skill references
 
