@@ -122,7 +122,10 @@
           # Nix-wrapped Babashka `plans` CLI with pinned classpath and zero runtime downloads.
           plans = pkgs.writeShellApplication {
             name = "plans";
-            runtimeInputs = [ pkgs.babashka ];
+            runtimeInputs = [
+              pkgs.babashka
+              pkgs.git
+            ];
             text = ''
               exec bb -cp "${plansClasspath}:${plansScripts}" "${plansScripts}/plans.clj" "$@"
             '';
@@ -190,6 +193,7 @@
                 nativeBuildInputs = [
                   pkgs.babashka
                   pkgs.bash
+                  pkgs.git
                   plans
                 ];
               }

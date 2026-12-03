@@ -1,25 +1,25 @@
 (ns plans
-  "Check a project's declarative plan graph, list ready nodes, and render status.
+  "Check a project's declarative plan graph, list ready transitions, render status, and export graphs.
 
-  Every plan lives in a canonical nested tree under `plans/<plan>/` (or the
+  Every plan lives in a domain-first nested tree under `plans/<plan>/` (or the
   configured plan root), with YAML frontmatter `state:` as the sole source of
-  truth:
+  truth and inline Markdown sections separating state from transitions:
 
-    <plan>/readme.md                authored overview of what the plan accomplishes
-    <plan>/00 Observed state/       optional dated, commit-pinned snapshots (`kind: observed-state`)
-    <plan>/01 Desired state/        timeless target invariants (`kind: desired-state`)
-    <plan>/02 Transitions/          idempotent reconciliation steps (`kind: transition`), nested to any depth
-    <plan>/<group>/readme.md        authored progressive-disclosure overview of descendants
-    archive/<plan>/...              optional archive for whole finished plans
+    ## Observed state   optional current-reality snapshot (anchored by `observed-commit`)
+    ## Desired state    timeless checkable invariants (also serves as postconditions)
+    ## Transition       idempotent reconciliation steps (omitted on pure goal nodes)
 
   Commands:
-    check [plan] [--plans <dir>]              validate schema, links, cycles, and directories-first order
-    ready [--plans <dir>]                     print IDs of approved nodes whose needs are all implemented
-    status [plan] [--open] [--plans <dir>]    render hierarchical tree with rolled-up completion counts
+    check  [plan] [--plans <dir>] [--json] [--stale]
+    ready  [plan] [--plans <dir>] [--json]
+    status [plan] [--open] [--stale] [--plans <dir>] [--json]
+    graph  [plan] [--plans <dir>] [--format mermaid|dot]
 
   Everything above `;; The shell` is pure: it takes values and returns new ones."
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
             [clj-yaml.core :as yaml]
             [clojure.string :as str]
             [loom.alg :as la]
@@ -27,36 +27,26 @@
             [malli.core :as m]
             [malli.error :as me]
             [malli.transform :as mt])
-  (:import [java.time Instant LocalDate OffsetDateTime]
-           [java.util Date]))
+  (:import [java.util Date]))
 
 (def open-states ["proposed" "approved" "in-progress"])
-(def closed-states ["implemented" "rejected" "abandoned" "superseded"])
+(def closed-states ["implemented" "dropped"])
 (def open-state-set (set open-states))
 (def closed-state-set (set closed-states))
 (def all-states (into open-states closed-states))
-(def kinds ["desired-state" "observed-state" "transition"])
-(def link-keys ["part-of" "needs" "after" "superseded-by"])
-(def cycle-keys ["part-of" "needs" "after"])
+(def link-keys ["needs" "superseded-by"])
+(def recognized-sections #{"observed state" "desired state" "transition"})
 (def id-re #"^[a-z0-9][a-z0-9-]*$")
 (def sha-re #"^[0-9a-fA-F]{7,40}$")
 (def index-prefix-re #"^(\d+)\s+(.*)$")
 (def default-plans-dir "plans")
-(def usage-line "usage: plans <check|ready|status> [plan] [--open] [--plans <dir>]")
+(def usage-line
+  "usage: plans <check|ready|status|graph> [plan] [--open] [--stale] [--json] [--format mermaid|dot] [--plans <dir>]")
 
-;; Validation helpers and Malli frontmatter schema
+;; Validation helpers and closed 6-field Malli frontmatter schema
 
 (defn non-blank-string? [v]
   (and (string? v) (not (str/blank? v))))
-
-(defn iso-date-or-timestamp?
-  "Return true when `v` is a valid ISO-8601 date (`YYYY-MM-DD`) or timestamp."
-  [v]
-  (and (string? v)
-       (boolean
-        (or (try (LocalDate/parse v) true (catch Exception _ false))
-            (try (OffsetDateTime/parse v) true (catch Exception _ false))
-            (try (Instant/parse v) true (catch Exception _ false))))))
 
 (defn coerce-yaml-scalar
   "Coerce a parsed YAML scalar to a string (preserving ISO-8601 for parsed dates)."
@@ -81,15 +71,10 @@
         :decode/yaml coerce-yaml-scalar}
    non-blank-string?])
 
-(def NodeId
+(def NodeSlug
   [:and
    [:string {:decode/yaml coerce-yaml-scalar}]
    [:re {:error/message "must be lower-case letters, digits, and dashes"} id-re]])
-
-(def IsoDateOrTimestamp
-  [:fn {:error/message "must be an ISO date (YYYY-MM-DD) or ISO-8601 timestamp"
-        :decode/yaml coerce-yaml-scalar}
-   iso-date-or-timestamp?])
 
 (def GitCommitSha
   [:and
@@ -106,73 +91,82 @@
                          (if (map? x)
                            (into {} (map (fn [[k v]] [(str k) v])) x)
                            x))}
-    ["id" {:optional true} NodeId]
-    ["title" NonBlankString]
     ["state" (into [:enum {:error/message (str "must be one of " (str/join ", " all-states))
                            :decode/yaml coerce-yaml-scalar}]
                    all-states)]
-    ["kind" (into [:enum {:error/message (str "must be one of " (str/join ", " kinds))
-                          :decode/yaml coerce-yaml-scalar}]
-                  kinds)]
-    ["observed-at" {:optional true} IsoDateOrTimestamp]
-    ["observed-commit" {:optional true} GitCommitSha]
-    ["part-of" {:optional true} NonBlankString]
     ["needs" {:optional true} StringList]
-    ["after" {:optional true} StringList]
-    ["superseded-by" {:optional true} NonBlankString]
     ["touches" {:optional true} StringList]
-    ["owner" {:optional true} NonBlankString]
-    ["implemented-by" {:optional true} NonBlankString]
-    ["cost" {:optional true} NonBlankString]]
-   [:fn {:error/message "an `observed-state` node requires `observed-at`"}
+    ["observed-commit" {:optional true} GitCommitSha]
+    ["id" {:optional true} NodeSlug]
+    ["superseded-by" {:optional true} NonBlankString]]
+   [:fn {:error/message "`superseded-by` is only valid when `state` is `dropped`"}
     (fn [m]
-      (or (not= "observed-state" (get m "kind"))
-          (contains? m "observed-at")))]
-   [:fn {:error/message "`observed-at` is only valid on `observed-state` nodes"}
-    (fn [m]
-      (or (= "observed-state" (get m "kind"))
-          (not (contains? m "observed-at"))))]
-   [:fn {:error/message "`observed-commit` is only valid on `observed-state` nodes"}
-    (fn [m]
-      (or (= "observed-state" (get m "kind"))
-          (not (contains? m "observed-commit"))))]
-   [:fn {:error/message "a superseded node requires `superseded-by`"}
-    (fn [m]
-      (or (not= "superseded" (get m "state"))
-          (non-blank-string? (get m "superseded-by"))))]
-   [:fn {:error/message "`after` is run order, so only `transition` nodes carry it"}
-    (fn [m]
-      (or (= "transition" (get m "kind"))
-          (empty? (get m "after"))))]])
+      (or (= "dropped" (get m "state"))
+          (not (contains? m "superseded-by"))))]])
 
 (def compiled-frontmatter-schema
   (m/schema frontmatter-schema))
 
-;; Parsing
+;; Diagnostics
+
+(defn make-problem
+  ([severity code message]
+   {:severity severity :code code :message message})
+  ([severity code message extra]
+   (merge {:severity severity :code code :message message} extra)))
+
+(defn format-problem
+  "Format a structured problem map as a deterministic single-line string."
+  [{:keys [where message]}]
+  (if where
+    (str where ": " message)
+    message))
+
+;; Parsing frontmatter and Markdown body
 
 (defn derive-id
-  "Derive a node ID from a filename stem: strip an optional leading `NN ` index and turn spaces to dashes."
+  "Derive a node slug from a filename stem: strip an optional leading `NN ` index and turn spaces to dashes."
   [stem]
   (let [base (if-let [[_ _ rest-name] (re-matches index-prefix-re stem)]
                rest-name
                stem)]
     (-> base str/trim (str/replace #"\s+" "-") str/lower-case)))
 
-(defn frontmatter
-  "Extract the YAML frontmatter block (starting with `---`) or return [nil [problem]]."
-  [text]
-  (let [lines (str/split-lines text)]
-    (cond
-      (or (empty? lines) (not= "---" (str/trim (first lines))))
-      [nil ["no frontmatter: the file must open on a `---` line"]]
+(defn full-id
+  "Combine a plan name and node slug into a canonical plan-scoped ID."
+  [plan slug]
+  (str plan "/" slug))
 
-      :else
+(defn resolve-ref
+  "Resolve a `needs` or `superseded-by` reference relative to `from-plan`."
+  [from-plan ref]
+  (if (str/includes? ref "/")
+    ref
+    (full-id from-plan ref)))
+
+(defn format-ref
+  "Format a canonical `plan/slug` ID relative to `from-plan` (short slug inside the same plan)."
+  [from-plan id]
+  (let [prefix (str from-plan "/")]
+    (if (str/starts-with? id prefix)
+      (subs id (count prefix))
+      id)))
+
+(defn split-frontmatter
+  "Extract the YAML frontmatter block and remaining body text, returning [block body problems]."
+  [text]
+  (let [lines (str/split-lines (or text ""))]
+    (if (or (empty? lines) (not= "---" (str/trim (first lines))))
+      [nil text [(make-problem "error" "frontmatter" "no frontmatter: the file must open on a `---` line")]]
       (if-let [end (first (keep-indexed (fn [idx line]
                                           (when (= "---" (str/trim line))
                                             (inc idx)))
                                         (rest lines)))]
-        [(str (str/join "\n" (cons "---" (subvec (vec lines) 1 end))) "\n") []]
-        [nil ["frontmatter never closed with a `---` line"]]))))
+        (let [vlines (vec lines)
+              block (str (str/join "\n" (cons "---" (subvec vlines 1 end))) "\n")
+              body (str/join "\n" (subvec vlines (inc end)))]
+          [block body []])
+        [nil "" [(make-problem "error" "frontmatter" "frontmatter never closed with a `---` line")]]))))
 
 (defn yaml-problem
   "Format a clj-yaml parse exception into a single-line problem string."
@@ -190,62 +184,117 @@
   (try
     [(yaml/parse-string block :keywords false) []]
     (catch Exception e
-      [nil [(yaml-problem (ex-message e))]])))
+      [nil [(make-problem "error" "yaml" (yaml-problem (ex-message e)))]])))
 
 (defn decode-frontmatter
   "Decode a parsed YAML document through `frontmatter-schema` via `malli.transform`."
   [document]
   (cond
     (nil? document) [{} []]
-    (not (map? document)) [{} ["frontmatter isn't `key: value` pairs"]]
+    (not (map? document)) [{} [(make-problem "error" "yaml" "frontmatter isn't `key: value` pairs")]]
     :else [(m/decode compiled-frontmatter-schema document yaml-transformer) []]))
+
+(defn parse-body
+  "Extract the first `# H1` title and set of lower-cased `## H2` headings, ignoring fenced code blocks."
+  [body]
+  (let [{:keys [title sections]}
+        (reduce (fn [{:keys [fence title sections] :as acc} line]
+                  (let [trimmed (str/trim line)]
+                    (cond
+                      (re-find #"^(?:```|~~~)" trimmed)
+                      (let [marker (subs trimmed 0 3)]
+                        (if (nil? fence)
+                          (assoc acc :fence marker)
+                          (if (str/starts-with? trimmed fence)
+                            (assoc acc :fence nil)
+                            acc)))
+
+                      fence
+                      acc
+
+                      (and (nil? title) (re-matches #"^#\s+(.+)$" trimmed))
+                      (let [[_ t] (re-matches #"^#\s+(.+)$" trimmed)]
+                        (assoc acc :title (str/trim t)))
+
+                      (re-matches #"^##\s+(.+)$" trimmed)
+                      (let [[_ h] (re-matches #"^##\s+(.+)$" trimmed)]
+                        (update acc :sections conj (str/lower-case (str/trim h))))
+
+                      :else
+                      acc)))
+                {:fence nil :title nil :sections #{}}
+                (str/split-lines (or body "")))]
+    {:title title
+     :sections sections}))
 
 (defn node-state [node] (str (get-in node [:meta "state"] "")))
 (defn open-node? [node] (contains? open-state-set (node-state node)))
 (defn closed-node? [node] (contains? closed-state-set (node-state node)))
 (defn done-node? [node] (= "implemented" (node-state node)))
+(defn actionable-node? [node] (boolean (:has-transition? node)))
 
 (defn node-title [node]
-  (let [t (get-in node [:meta "title"])]
-    (if (str/blank? (str t)) (:id node) (str t))))
+  (if (non-blank-string? (:title node))
+    (:title node)
+    (:slug node)))
+
+(defn node-touches [node]
+  (let [v (get-in node [:meta "touches"])]
+    (if (sequential? v)
+      (vec (remove str/blank? v))
+      [])))
 
 (defn build
-  "Build `{id node}` graph and load-time problems from raw file records."
+  "Build `{full-id node}` graph and load-time structured problems from raw file records."
   [{:keys [files strays]}]
-  (let [parsed (mapv (fn [{:keys [plan relpath stem document problems]}]
+  (let [parsed (mapv (fn [{:keys [plan relpath stem document body problems]}]
                        (let [[meta shape] (decode-frontmatter document)
                              all-probs (into (vec problems) shape)
                              explicit-id (get meta "id")
-                             node-id (if (non-blank-string? explicit-id)
-                                       explicit-id
-                                       (derive-id stem))
-                             node {:id node-id
-                                   :meta meta
+                             slug (if (non-blank-string? explicit-id)
+                                    explicit-id
+                                    (derive-id stem))
+                             nid (full-id plan slug)
+                             {:keys [title sections]} (parse-body body)
+                             node {:id nid
+                                   :slug slug
                                    :plan plan
                                    :where relpath
-                                   :parse-failed? (boolean (seq all-probs))}]
-                         [node all-probs]))
+                                   :title title
+                                   :sections sections
+                                   :has-observed? (contains? sections "observed state")
+                                   :has-desired? (contains? sections "desired state")
+                                   :has-transition? (contains? sections "transition")
+                                   :meta meta
+                                   :parse-failed? (boolean (seq all-probs))}
+                             tagged-probs (mapv #(assoc % :where relpath :plan plan :node nid) all-probs)]
+                         [node tagged-probs]))
                      files)
         nodes (mapv first parsed)
         duplicates (->> (group-by :id nodes)
                         (sort-by key)
-                        (mapcat (fn [[node-id grp]]
+                        (mapcat (fn [[_ grp]]
                                   (let [ordered (sort-by :where grp)
                                         first-node (first ordered)]
                                     (map (fn [later]
-                                           (str (:where later) ": id `" node-id "` is also " (:where first-node)))
+                                           (make-problem
+                                            "error"
+                                            "duplicate-id"
+                                            (str "id `" (:slug later) "` is also " (:where first-node))
+                                            {:where (:where later)
+                                             :plan (:plan later)
+                                             :node (:id later)}))
                                          (rest ordered))))))
-        file-problems (for [[node probs] parsed
-                            p probs]
-                        (str (:where node) ": " p))
-        stray-problems (map #(str % ": a node goes in a plan folder") strays)]
+        file-problems (mapcat second parsed)
+        stray-problems (map #(make-problem "error" "stray" "a node goes in a plan folder" {:where % :plan nil})
+                            strays)]
     [(into {} (map (juxt :id identity)) nodes)
      (vec (concat file-problems duplicates stray-problems))]))
 
-;; Checking (Malli schema + links + aysylu/loom + directories-first)
+;; Checking (Malli schema + body + plan-scoped links + lifecycle + loom cycles + directories-first)
 
-(defn links
-  "Return the vector of link targets for `k` on `node`."
+(defn raw-links
+  "Return the raw vector of link targets for `k` on `node`."
   [node k]
   (let [v (get-in node [:meta k])]
     (cond
@@ -253,94 +302,157 @@
       (non-blank-string? v) [v]
       :else [])))
 
+(defn resolved-links
+  "Return the vector of canonical `plan/slug` targets for `k` on `node`."
+  [node k]
+  (mapv #(resolve-ref (:plan node) %) (raw-links node k)))
+
 (defn format-malli-errors
-  "Convert a Malli explanation for `node` into deterministic human-readable problem strings."
-  [where explanation]
-  (let [humanized (me/humanize explanation)]
+  "Convert a Malli explanation for `node` into deterministic structured problem maps."
+  [node explanation]
+  (let [ctx {:where (:where node) :plan (:plan node) :node (:id node)}
+        humanized (me/humanize explanation)]
     (cond
       (map? humanized)
       (let [top-errors (get humanized :malli/error)
             field-errors (->> (dissoc humanized :malli/error)
                               (sort-by (comp str key))
-                              (mapcat (fn [[k v]]
-                                        (let [msgs (if (sequential? v)
-                                                     (remove nil? (flatten v))
-                                                     [v])]
-                                          [(str where ": `" k "`: " (str/join "; " msgs))]))))]
-        (vec (concat field-errors (map #(str where ": " %) top-errors))))
+                              (map (fn [[k v]]
+                                     (let [msgs (if (sequential? v)
+                                                  (remove nil? (flatten v))
+                                                  [v])]
+                                       (make-problem "error" "schema"
+                                                     (str "`" k "`: " (str/join "; " msgs))
+                                                     ctx)))))]
+        (vec (concat field-errors
+                     (map #(make-problem "error" "schema" (str %) ctx) top-errors))))
 
       (sequential? humanized)
-      (mapv #(str where ": " %) humanized)
+      (mapv #(make-problem "error" "schema" (str %) ctx) humanized)
 
       :else
-      [(str where ": " humanized)])))
+      [(make-problem "error" "schema" (str humanized) ctx)])))
 
 (defn schema-problems [node]
   (if (:parse-failed? node)
     []
     (if-let [explanation (m/explain compiled-frontmatter-schema (:meta node))]
-      (format-malli-errors (:where node) explanation)
+      (format-malli-errors node explanation)
       [])))
 
+(defn body-problems [node]
+  (if (:parse-failed? node)
+    []
+    (let [ctx {:where (:where node) :plan (:plan node) :node (:id node)}]
+      (cond-> []
+        (not (non-blank-string? (:title node)))
+        (conj (make-problem "error" "missing-title" "missing `# Title` heading" ctx))
+
+        (not-any? recognized-sections (:sections node))
+        (conj (make-problem "error" "missing-section"
+                            "must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`"
+                            ctx))))))
+
 (defn link-problems [node graph]
-  (vec
-   (for [k link-keys
-         target (links node k)
-         :when (or (not (contains? graph target)) (= target (:id node)))]
-     (if (not (contains? graph target))
-       (str (:where node) ": `" k "` names `" target "`, which has no node")
-       (str (:where node) ": `" k "` names the node itself")))))
+  (let [ctx {:where (:where node) :plan (:plan node) :node (:id node)}]
+    (vec
+     (for [k link-keys
+           raw-ref (raw-links node k)
+           :let [target (resolve-ref (:plan node) raw-ref)]
+           :when (or (not (contains? graph target)) (= target (:id node)))]
+       (if (not (contains? graph target))
+         (make-problem "error" "missing-link"
+                       (str "`" k "` names `" raw-ref "`, which has no node")
+                       ctx)
+         (make-problem "error" "self-link"
+                       (str "`" k "` names the node itself")
+                       ctx))))))
+
+(defn lifecycle-problems [node graph]
+  (let [ctx {:where (:where node) :plan (:plan node) :node (:id node)}
+        st (node-state node)]
+    (vec
+     (for [raw-ref (raw-links node "needs")
+           :let [target-id (resolve-ref (:plan node) raw-ref)
+                 target (get graph target-id)]
+           :when target
+           :let [ts (node-state target)]
+           :when (or (and (= "implemented" st) (not= "implemented" ts))
+                     (and (open-node? node) (= "dropped" ts)))]
+       (if (= "implemented" st)
+         (make-problem "error" "lifecycle"
+                       (str "`implemented` node cannot need `" raw-ref "` (state: `" ts "`)")
+                       ctx)
+         (make-problem "error" "lifecycle"
+                       (str "open node (`" st "`) cannot need dropped node `" raw-ref "`")
+                       ctx))))))
 
 (defn node-problems [node graph]
-  (let [w (:where node)]
+  (let [ctx {:where (:where node) :plan (:plan node) :node (:id node)}]
     (vec
      (concat
-      (when-not (re-matches id-re (:id node))
-        [(str w ": id `" (:id node) "` must be lower-case letters, digits, and dashes")])
+      (when-not (re-matches id-re (:slug node))
+        [(make-problem "error" "id-format"
+                       (str "id `" (:slug node) "` must be lower-case letters, digits, and dashes")
+                       ctx)])
       (schema-problems node)
-      (link-problems node graph)))))
+      (body-problems node)
+      (link-problems node graph)
+      (lifecycle-problems node graph)))))
 
 (defn dep-graph
-  "Build a `loom.graph/digraph` where `node-id -> target` represents `edge-key`."
-  [graph edge-key]
+  "Build a `loom.graph/digraph` where `node-id -> target-id` represents `needs`."
+  [graph]
   (let [node-ids (sort (keys graph))
         edges (for [node-id node-ids
-                    target (links (get graph node-id) edge-key)
-                    :when (and (contains? graph target) (not= node-id target))]
-                [node-id target])]
+                    target-id (resolved-links (get graph node-id) "needs")
+                    :when (and (contains? graph target-id) (not= node-id target-id))]
+                [node-id target-id])]
     (apply lg/digraph (concat node-ids edges))))
 
 (defn cycle-problems
-  "Return cycle error strings for `edge-key` using `loom.alg/scc` and `loom.alg/bf-path`."
-  [graph edge-key]
-  (let [dg (dep-graph graph edge-key)]
-    (if (la/dag? dg)
-      []
-      (->> (la/scc dg)
-           (filter #(> (count %) 1))
-           (map #(sort %))
-           (sort-by first)
-           (mapv (fn [comp-nodes]
-                   (let [comp-set (set comp-nodes)
-                         start (first comp-nodes)
-                         nxt (first (sort (filter comp-set (lg/successors dg start))))
-                         path (cons start (la/bf-path dg nxt start))]
-                     (str "`" edge-key "` cycle: " (str/join " → " path)))))))))
+  "Return cycle problem maps for `needs` using `loom.alg/scc` and `loom.alg/bf-path`."
+  ([graph] (cycle-problems graph nil))
+  ([graph plan-filter]
+   (let [dg (dep-graph graph)]
+     (if (la/dag? dg)
+       []
+       (->> (la/scc dg)
+            (filter #(> (count %) 1))
+            (map sort)
+            (sort-by first)
+            (filter (fn [comp-nodes]
+                      (or (nil? plan-filter)
+                          (some #(= plan-filter (:plan (get graph %))) comp-nodes))))
+            (mapv (fn [comp-nodes]
+                    (let [comp-set (set comp-nodes)
+                          start (first comp-nodes)
+                          nxt (first (sort (filter comp-set (lg/successors dg start))))
+                          path (vec (cons start (la/bf-path dg nxt start)))
+                          plans-in-cycle (set (map #(:plan (get graph %)) path))
+                          single-plan (when (= 1 (count plans-in-cycle)) (first plans-in-cycle))
+                          display-path (if single-plan
+                                         (map #(format-ref single-plan %) path)
+                                         path)]
+                      (make-problem "error" "cycle"
+                                    (str "`needs` cycle: " (str/join " → " display-path))
+                                    {:nodes (vec (distinct path))
+                                     :plan single-plan})))))))))
 
 (defn transitive-needs
-  "Return the set of all direct and transitive `needs` IDs for `node-id` using `aysylu/loom`."
+  "Return the set of all direct and transitive `needs` canonical IDs for `node-id`."
   [graph node-id]
-  (disj (set (la/bf-traverse (dep-graph graph "needs") node-id)) node-id))
+  (disj (set (la/bf-traverse (dep-graph graph) node-id)) node-id))
 
 (defn transitive-dependents
   "Return the set of all nodes that directly or transitively depend on `node-id` via `needs`."
   [graph node-id]
-  (disj (set (la/bf-traverse (lg/transpose (dep-graph graph "needs")) node-id)) node-id))
+  (disj (set (la/bf-traverse (lg/transpose (dep-graph graph)) node-id)) node-id))
 
 (defn topo-sort-nodes
-  "Return node IDs in topological order along `edge-key` using `aysylu/loom`."
-  [graph edge-key]
-  (let [dg (dep-graph graph edge-key)]
+  "Return canonical node IDs in topological order along `needs`."
+  [graph]
+  (let [dg (dep-graph graph)]
     (vec (or (la/topsort (lg/transpose dg))
              (sort (keys graph))))))
 
@@ -363,13 +475,15 @@
 
 (defn index-order-problems
   "Flag numbered files sitting beside numbered sibling directories in the same parent directory."
-  [graph]
-  (let [entries (for [n (vals graph)
+  [nodes]
+  (let [entries (for [n nodes
                       :let [w (:where n)]
                       item (cons {:parent (str (fs/parent w))
                                   :name (fs/file-name w)
                                   :kind :file
-                                  :where w}
+                                  :where w
+                                  :plan (:plan n)
+                                  :node (:id n)}
                                  (ancestor-dirs w))]
                   item)]
     (vec
@@ -388,30 +502,187 @@
            f files
            :let [fidx (index-of (:name f))]
            :when fidx]
-       (str (:where f) ": numbered file `" (:name f) "` sits beside numbered sibling directory `"
-            first-dir-name "/`; put it in a numbered directory so directories-first viewers keep the index order")))))
+       (make-problem
+        "error"
+        "index-order"
+        (str "numbered file `" (:name f) "` sits beside numbered sibling directory `"
+             first-dir-name "/`; put it in a numbered directory so directories-first viewers keep the index order")
+        {:where (:where f)
+         :plan (:plan f)
+         :node (:node f)})))))
+
+(defn select-nodes
+  "Return nodes matching `plan-filter`, or all nodes when `plan-filter` is nil."
+  [graph plan-filter]
+  (let [all-nodes (sort-by :where (vals graph))]
+    (if plan-filter
+      (filterv #(= plan-filter (:plan %)) all-nodes)
+      (vec all-nodes))))
 
 (defn check
-  "Check every node schema, link, directories-first index rule, and DAG cycle constraint in `graph`."
-  [graph]
-  (let [node-probs (mapcat #(node-problems % graph) (sort-by :where (vals graph)))
-        order-probs (index-order-problems graph)
-        cycle-probs (mapcat #(cycle-problems graph %) cycle-keys)]
-    (vec (concat node-probs order-probs cycle-probs))))
+  "Check node schemas, body structure, plan-scoped links, lifecycle invariants, directories-first order, and cycles."
+  ([graph] (check graph nil))
+  ([graph plan-filter]
+   (let [nodes (select-nodes graph plan-filter)
+         node-probs (mapcat #(node-problems % graph) nodes)
+         order-probs (index-order-problems nodes)
+         cycle-probs (cycle-problems graph plan-filter)]
+     (vec (concat node-probs order-probs cycle-probs)))))
 
-;; Reading the graph
+;; Touches overlap detection and parallel wave planning (`plans ready`)
+
+(defn normalize-touch [s]
+  (let [trimmed (str/trim (str s))]
+    (if (and (> (count trimmed) 1) (str/ends-with? trimmed "/"))
+      (subs trimmed 0 (dec (count trimmed)))
+      trimmed)))
+
+(defn glob-prefix [s]
+  (let [idx (str/index-of s "*")]
+    (if idx
+      (let [before (subs s 0 idx)]
+        (normalize-touch before))
+      nil)))
+
+(defn path-prefix-match? [a b]
+  (or (= a b)
+      (str/starts-with? a (str b "/"))
+      (str/starts-with? b (str a "/"))))
+
+(defn touches-overlap?
+  "Return true when two `touches` patterns/paths could modify overlapping files."
+  [raw-a raw-b]
+  (let [a (normalize-touch raw-a)
+        b (normalize-touch raw-b)
+        ga (glob-prefix a)
+        gb (glob-prefix b)]
+    (cond
+      (or (str/blank? a) (str/blank? b)) false
+      (= a b) true
+      (and (nil? ga) (nil? gb)) (path-prefix-match? a b)
+      (and ga (nil? gb)) (or (str/blank? ga) (path-prefix-match? ga b))
+      (and (nil? ga) gb) (or (str/blank? gb) (path-prefix-match? a gb))
+      :else (or (str/blank? ga) (str/blank? gb) (path-prefix-match? ga gb)))))
+
+(defn overlapping-touches
+  "Return pairs `[ta tb]` of colliding `touches` entries between nodes `n1` and `n2`."
+  [n1 n2]
+  (vec
+   (for [a (node-touches n1)
+         b (node-touches n2)
+         :when (touches-overlap? a b)]
+     [a b])))
+
+(defn nodes-collide? [n1 n2]
+  (boolean (seq (overlapping-touches n1 n2))))
 
 (defn waiting-on [node graph]
-  (vec (filter (fn [n] (and (contains? graph n) (not= "implemented" (node-state (get graph n)))))
-               (links node "needs"))))
+  (vec (for [target-id (resolved-links node "needs")
+             :when (and (contains? graph target-id)
+                        (not= "implemented" (node-state (get graph target-id))))]
+         target-id)))
 
-(defn ready [graph]
-  (->> (vals graph)
-       (filter #(and (= "approved" (node-state %)) (empty? (waiting-on % graph))))
-       (sort-by :id)
-       vec))
+(defn ready-nodes
+  "Return actionable (`## Transition`) nodes in `state: approved` whose `needs` are all `implemented`."
+  ([graph] (ready-nodes graph nil))
+  ([graph plan-filter]
+   (->> (select-nodes graph plan-filter)
+        (filter #(and (actionable-node? %)
+                      (= "approved" (node-state %))
+                      (empty? (waiting-on % graph))))
+        (sort-by :id)
+        vec)))
 
-;; Hierarchical status output
+(defn plan-ready-waves
+  "Check ready nodes against `in-progress` nodes and partition non-colliding ready nodes into parallel waves."
+  ([graph] (plan-ready-waves graph nil))
+  ([graph plan-filter]
+   (let [candidates (ready-nodes graph plan-filter)
+         in-progress (->> (vals graph)
+                          (filter #(= "in-progress" (node-state %)))
+                          (sort-by :id)
+                          vec)
+         {:keys [clear conflicts]}
+         (reduce (fn [acc node]
+                   (let [hits (vec (keep (fn [ip]
+                                           (when-let [ov (seq (overlapping-touches node ip))]
+                                             {:node ip :touches (vec (distinct (map first ov)))}))
+                                         in-progress))]
+                     (if (seq hits)
+                       (update acc :conflicts conj {:node node :in-progress hits})
+                       (update acc :clear conj node))))
+                 {:clear [] :conflicts []}
+                 candidates)
+         waves (loop [remaining clear
+                      acc []]
+                 (if (empty? remaining)
+                   acc
+                   (let [[wave deferred]
+                         (reduce (fn [[w d] node]
+                                   (if (some #(nodes-collide? node %) w)
+                                     [w (conj d node)]
+                                     [(conj w node) d]))
+                                 [[] []]
+                                 remaining)]
+                     (recur deferred (conj acc wave)))))]
+     {:waves waves
+      :conflicts conflicts})))
+
+(defn display-id
+  "Format node ID for CLI output: short slug when `plan-filter` is set, canonical `plan/slug` otherwise."
+  [node plan-filter]
+  (if plan-filter (:slug node) (:id node)))
+
+(defn ready-json-data [graph plan-filter]
+  (let [{:keys [waves conflicts]} (plan-ready-waves graph plan-filter)
+        node->map (fn [n]
+                    {:id (:id n)
+                     :slug (:slug n)
+                     :plan (:plan n)
+                     :title (node-title n)
+                     :where (:where n)
+                     :touches (node-touches n)})]
+    {:waves (mapv #(mapv node->map %) waves)
+     :conflicts (mapv (fn [{:keys [node in-progress]}]
+                        (assoc (node->map node)
+                               :in_progress (mapv (fn [{ip :node :keys [touches]}]
+                                                    {:id (:id ip)
+                                                     :title (node-title ip)
+                                                     :touches touches})
+                                                  in-progress)))
+                      conflicts)}))
+
+(defn format-ready-report [graph plan-filter]
+  (let [{:keys [waves conflicts]} (plan-ready-waves graph plan-filter)]
+    (if (and (empty? waves) (empty? conflicts))
+      "No ready transitions.\n"
+      (let [wave-blocks
+            (map-indexed
+             (fn [idx wave]
+               (str "Wave " (inc idx) " (parallel):\n"
+                    (str/join "\n"
+                              (map (fn [n]
+                                     (str "  " (display-id n plan-filter) " — " (node-title n)))
+                                   wave))))
+             waves)
+            conflict-block
+            (when (seq conflicts)
+              (str "Conflicting with in-progress:\n"
+                   (str/join "\n"
+                             (map (fn [{:keys [node in-progress]}]
+                                    (let [details (str/join ", "
+                                                            (map (fn [{ip :node :keys [touches]}]
+                                                                   (str (display-id ip plan-filter)
+                                                                        " on " (str/join ", " touches)))
+                                                                 in-progress))]
+                                      (str "  " (display-id node plan-filter) " — " (node-title node)
+                                           " (conflicts with: " details ")")))
+                                  conflicts))))]
+        (str (str/join "\n\n" (cond-> (vec wave-blocks)
+                                conflict-block (conj conflict-block)))
+             "\n")))))
+
+;; Hierarchical status output (`plans status`)
 
 (defn sort-key
   "Order leading-index names (`01 ...`) numerically before unindexed names, then alphabetically."
@@ -421,11 +692,10 @@
     [1 0 (str/lower-case name)]))
 
 (defn entry-deps
-  "Set of sibling entry names that `entry` depends on via `part-of`, `needs`, or `after`."
+  "Set of sibling entry names that `entry` depends on via `needs`."
   [entry others]
   (let [wanted (set (for [node (:descendants entry)
-                          k cycle-keys
-                          target (links node k)]
+                          target (resolved-links node "needs")]
                       target))]
     (set (for [other others
                :when (and (not= (:name other) (:name entry))
@@ -480,20 +750,38 @@
                                  :descendants (mapv second items)})))]
     (vec (concat direct-nodes direct-dirs))))
 
-(defn node-status-badge [node graph]
+(defn node-status-badge [node graph stale-map]
   (let [st (node-state node)
-        waiting (waiting-on node graph)
-        owner (get-in node [:meta "owner"])]
-    (case st
-      "implemented" ["✅" "implemented"]
-      "in-progress" ["🔨" (if (str/blank? (str owner)) "in-progress" (str "in-progress, " owner))]
-      "approved" (if (empty? waiting)
-                   ["🟢" "ready"]
-                   ["⏳" (str "blocked on " (str/join ", " waiting))])
-      "proposed" ["📝" (if (seq waiting)
-                         (str "proposed, needs " (str/join ", " waiting))
-                         "proposed")]
-      ["➖" st])))
+        waiting (mapv #(format-ref (:plan node) %) (waiting-on node graph))
+        goal? (not (actionable-node? node))
+        stale (get stale-map (:id node))
+        stale-suffix (when (and stale (seq (:commits stale)))
+                       (str ", ⚠️ stale (" (count (:commits stale)) ")"))
+        [icon detail]
+        (if goal?
+          (case st
+            "implemented" ["✅ 🎯" "goal, implemented"]
+            "in-progress" ["🔨 🎯" "goal, in-progress"]
+            "approved" (if (empty? waiting)
+                         ["🎯" "goal, approved"]
+                         ["⏳ 🎯" (str "goal, waiting on " (str/join ", " waiting))])
+            "proposed" ["🎯" (if (seq waiting)
+                               (str "goal, proposed, needs " (str/join ", " waiting))
+                               "goal, proposed")]
+            "dropped" ["➖ 🎯" "goal, dropped"]
+            ["🎯" st])
+          (case st
+            "implemented" ["✅" "implemented"]
+            "in-progress" ["🔨" "in-progress"]
+            "approved" (if (empty? waiting)
+                         ["🟢" "ready"]
+                         ["⏳" (str "blocked on " (str/join ", " waiting))])
+            "proposed" ["📝" (if (seq waiting)
+                               (str "proposed, needs " (str/join ", " waiting))
+                               "proposed")]
+            "dropped" ["➖" "dropped"]
+            ["➖" st]))]
+    [icon (str detail stale-suffix)]))
 
 (defn group-status-badge [nodes]
   (let [total (count nodes)
@@ -504,7 +792,39 @@
       (pos? done) (str "🟡 " done "/" total " done")
       :else (str "📋 " done "/" total " done"))))
 
-(defn render-tree-entries [base-dir nodes graph open-only? prefix]
+(defn status-totals [nodes graph]
+  (let [open-nodes (filter open-node? nodes)
+        ready-count (count (filter #(and (actionable-node? %)
+                                         (= "approved" (node-state %))
+                                         (empty? (waiting-on % graph)))
+                                   nodes))
+        blocked-count (count (filter #(and (= "approved" (node-state %))
+                                           (seq (waiting-on % graph)))
+                                     nodes))
+        in-progress-count (count (filter #(= "in-progress" (node-state %)) nodes))
+        proposed-count (count (filter #(= "proposed" (node-state %)) nodes))
+        implemented-count (count (filter #(= "implemented" (node-state %)) nodes))
+        dropped-count (count (filter #(= "dropped" (node-state %)) nodes))]
+    {:total (count nodes)
+     :open (count open-nodes)
+     :ready ready-count
+     :blocked blocked-count
+     :in_progress in-progress-count
+     :proposed proposed-count
+     :implemented implemented-count
+     :dropped dropped-count}))
+
+(defn format-totals-line [{:keys [total open ready blocked in_progress proposed implemented dropped]}]
+  (str "Total: " total
+       " | open: " open
+       " (ready: " ready
+       ", blocked: " blocked
+       ", in-progress: " in_progress
+       ", proposed: " proposed ")"
+       " | implemented: " implemented
+       " | dropped: " dropped))
+
+(defn render-tree-entries [base-dir nodes graph stale-map open-only? prefix]
   (let [entries (topo-order (entries-in base-dir nodes))
         filtered (if open-only?
                    (filter #(some open-node? (:descendants %)) entries)
@@ -515,30 +835,57 @@
                     branch (if last? "└── " "├── ")
                     child-prefix (str prefix (if last? "    " "│   "))]
                 (if-let [n (:node entry)]
-                  (let [[icon detail] (node-status-badge n graph)]
-                    [(str prefix branch icon " " (node-title n) " `" (:id n) "` [" detail "]")])
+                  (let [[icon detail] (node-status-badge n graph stale-map)]
+                    [(str prefix branch icon " " (node-title n) " `" (:slug n) "` [" detail "]")])
                   (let [subdir (str base-dir "/" (:name entry))
                         header (str prefix branch (:label entry) "/ (" (group-status-badge (:descendants entry)) ")")]
                     (cons header
-                          (render-tree-entries subdir (:descendants entry) graph open-only? child-prefix))))))
+                          (render-tree-entries subdir (:descendants entry) graph stale-map open-only? child-prefix))))))
             (range cnt)
             filtered)))
 
+(defn status-json-data [graph {:keys [plan-filter open-only? stale-map]}]
+  (let [nodes (select-nodes graph plan-filter)
+        visible (if open-only? (filterv open-node? nodes) nodes)
+        totals (status-totals nodes graph)]
+    {:totals totals
+     :nodes (mapv (fn [n]
+                    (let [waiting (waiting-on n graph)
+                          stale (get stale-map (:id n))]
+                      (cond-> {:id (:id n)
+                               :slug (:slug n)
+                               :plan (:plan n)
+                               :title (node-title n)
+                               :where (:where n)
+                               :state (node-state n)
+                               :actionable (actionable-node? n)
+                               :ready (and (actionable-node? n)
+                                           (= "approved" (node-state n))
+                                           (empty? waiting))
+                               :waiting_on (mapv #(format-ref (:plan n) %) waiting)
+                               :touches (node-touches n)}
+                        (and stale (seq (:commits stale)))
+                        (assoc :stale true :stale_commits (:commits stale)))))
+                  visible)}))
+
 (defn status-report
-  "Render a hierarchical status report for all plans or one named plan."
-  [graph {:keys [plan-filter open-only?]}]
+  "Render a progressive-disclosure status report for all plans or one named plan."
+  [graph {:keys [plan-filter open-only? stale-map]}]
   (let [nodes (vec (vals graph))
         by-plan (group-by :plan nodes)
         all-plans (sort (keys by-plan))
         selected (if plan-filter
-                   (filter #(or (= % plan-filter) (= (fs/file-name %) plan-filter)) all-plans)
+                   (filter #(= % plan-filter) all-plans)
                    all-plans)
+        selected-nodes (vec (mapcat #(get by-plan %) selected))
+        totals-line (when (seq selected-nodes)
+                      (format-totals-line (status-totals selected-nodes graph)))
         blocks (keep (fn [p]
                        (let [pnodes (get by-plan p)
                              visible (if open-only? (filter open-node? pnodes) pnodes)]
                          (when (seq visible)
                            (let [header (str p "/ (" (group-status-badge pnodes) ")")
-                                 lines (render-tree-entries p pnodes graph open-only? "")]
+                                 lines (render-tree-entries p pnodes graph stale-map open-only? "")]
                              (str/join "\n" (cons header lines))))))
                      selected)]
     (cond
@@ -546,30 +893,123 @@
       {:error (str "no plan named `" plan-filter "`")}
 
       (empty? blocks)
-      {:output "No matching plans.\n"}
+      {:output (if totals-line
+                 (str totals-line "\n\nNo matching open nodes.\n")
+                 "No matching plans.\n")}
 
       :else
-      {:output (str (str/join "\n\n" blocks) "\n")})))
+      {:output (str totals-line "\n\n" (str/join "\n\n" blocks) "\n")})))
+
+;; Graph export (`plans graph`)
+
+(defn safe-id [prefix s]
+  (str prefix "_" (str/replace (str/lower-case s) #"[^a-z0-9]+" "_")))
+
+(defn escape-mermaid-label [s]
+  (-> (str s)
+      (str/replace "\"" "'")
+      (str/replace "\n" " ")))
+
+(defn escape-dot-label [s]
+  (-> (str s)
+      (str/replace "\\" "\\\\")
+      (str/replace "\"" "\\\"")
+      (str/replace "\n" " ")))
+
+(defn render-mermaid-tree [base-dir nodes indent]
+  (let [entries (topo-order (entries-in base-dir nodes))]
+    (mapcat (fn [entry]
+              (if-let [n (:node entry)]
+                [(str indent (safe-id "n" (:id n)) "[\"" (escape-mermaid-label (node-title n)) "\"]")]
+                (let [subdir (str base-dir "/" (:name entry))
+                      sg-id (safe-id "sg" subdir)
+                      inner (render-mermaid-tree subdir (:descendants entry) (str indent "  "))]
+                  (concat [(str indent "subgraph " sg-id "[\"" (escape-mermaid-label (:label entry)) "\"]")]
+                          inner
+                          [(str indent "end")]))))
+            entries)))
+
+(defn render-dot-tree [base-dir nodes indent]
+  (let [entries (topo-order (entries-in base-dir nodes))]
+    (mapcat (fn [entry]
+              (if-let [n (:node entry)]
+                [(str indent "\"" (escape-dot-label (:id n)) "\" [label=\"" (escape-dot-label (node-title n)) "\"];")]
+                (let [subdir (str base-dir "/" (:name entry))
+                      sg-id (safe-id "cluster" subdir)
+                      inner (render-dot-tree subdir (:descendants entry) (str indent "  "))]
+                  (concat [(str indent "subgraph " sg-id " {")
+                           (str indent "  label=\"" (escape-dot-label (:label entry)) "\";")]
+                          inner
+                          [(str indent "}")]))))
+            entries)))
+
+(defn graph-report
+  "Generate a quoted Mermaid or DOT DAG from `needs` and directory subgraphs."
+  [graph {:keys [plan-filter format]}]
+  (let [nodes (select-nodes graph plan-filter)
+        node-set (set (map :id nodes))
+        by-plan (group-by :plan nodes)
+        plans (sort (keys by-plan))
+        edges (for [n (sort-by :id nodes)
+                    dep-id (resolved-links n "needs")
+                    :when (contains? node-set dep-id)]
+                [dep-id (:id n)])]
+    (case format
+      "dot"
+      (let [body-lines (mapcat (fn [p]
+                                 (if (= 1 (count plans))
+                                   (render-dot-tree p (get by-plan p) "  ")
+                                   (concat [(str "  subgraph " (safe-id "cluster" p) " {")
+                                            (str "    label=\"" (escape-dot-label p) "\";")]
+                                           (render-dot-tree p (get by-plan p) "    ")
+                                           ["  }"])))
+                               plans)
+            edge-lines (map (fn [[from to]]
+                              (str "  \"" (escape-dot-label from) "\" -> \"" (escape-dot-label to) "\";"))
+                            edges)]
+        (str (str/join "\n" (concat ["digraph plans {" "  rankdir=TB;"] body-lines edge-lines ["}"])) "\n"))
+
+      ;; default: mermaid
+      (let [body-lines (mapcat (fn [p]
+                                 (if (= 1 (count plans))
+                                   (render-mermaid-tree p (get by-plan p) "  ")
+                                   (concat [(str "  subgraph " (safe-id "sg" p) "[\"" (escape-mermaid-label p) "\"]")]
+                                           (render-mermaid-tree p (get by-plan p) "    ")
+                                           ["  end"])))
+                               plans)
+            edge-lines (map (fn [[from to]]
+                              (str "  " (safe-id "n" from) " --> " (safe-id "n" to)))
+                            edges)]
+        (str (str/join "\n" (concat ["flowchart TD"] body-lines edge-lines)) "\n")))))
 
 ;; CLI argument parsing with babashka.cli
 
 (def cli-spec
-  {:plans {:coerce :string
-           :default default-plans-dir
-           :desc "Root directory of the plan graph"}
-   :open  {:coerce :boolean
-           :default false
-           :desc "Show only open nodes (status command)"}
-   :help  {:alias :h
-           :coerce :boolean
-           :desc "Show usage help"}})
+  {:plans  {:coerce :string
+            :default default-plans-dir
+            :desc "Root directory of the plan graph"}
+   :open   {:coerce :boolean
+            :default false
+            :desc "Show only open nodes (status command)"}
+   :stale  {:coerce :boolean
+            :default false
+            :desc "Check git history for stale observed-commit snapshots (check, status)"}
+   :json   {:coerce :boolean
+            :default false
+            :desc "Emit structured JSON output (check, ready, status)"}
+   :format {:coerce :string
+            :desc "Graph output format: mermaid or dot (graph command)"}
+   :help   {:alias :h
+            :coerce :boolean
+            :desc "Show usage help"}})
 
 (defn parse-args
-  "Parse `[command [plan] [--open] [--plans <dir>]]` using `babashka.cli` into options map or `{:error ...}`."
+  "Parse CLI arguments using `babashka.cli` into an options map or `{:error ...}`."
   [argv]
   (try
     (let [{:keys [opts args]} (cli/parse-args argv {:spec cli-spec :restrict true})
-          [cmd plan-filter & extra] args]
+          [cmd plan-filter & extra] args
+          fmt (:format opts)]
       (cond
         (:help opts)
         {:help true}
@@ -577,17 +1017,26 @@
         (nil? cmd)
         {:error usage-line}
 
-        (not (contains? #{"check" "ready" "status"} cmd))
+        (not (contains? #{"check" "ready" "status" "graph"} cmd))
         {:error (str "unknown command: " cmd)}
 
         (seq extra)
         {:error (str "unexpected argument: " (first extra))}
 
-        (and plan-filter (not (contains? #{"check" "status"} cmd)))
-        {:error (str "unexpected argument: " plan-filter)}
-
         (and (:open opts) (not= "status" cmd))
         {:error "--open is only valid with status"}
+
+        (and (:stale opts) (not (contains? #{"check" "status"} cmd)))
+        {:error "--stale is only valid with check or status"}
+
+        (and (:json opts) (not (contains? #{"check" "ready" "status"} cmd)))
+        {:error "--json is only valid with check, ready, or status"}
+
+        (and fmt (not= "graph" cmd))
+        {:error "--format is only valid with graph"}
+
+        (and fmt (not (contains? #{"mermaid" "dot"} fmt)))
+        {:error (str "--format must be mermaid or dot, got: " fmt)}
 
         (str/blank? (:plans opts))
         {:error "--plans requires a directory argument"}
@@ -596,55 +1045,51 @@
         {:command cmd
          :plan-filter plan-filter
          :open-only? (boolean (:open opts))
+         :stale? (boolean (:stale opts))
+         :json? (boolean (:json opts))
+         :format (or fmt "mermaid")
          :plans (:plans opts)}))
     (catch clojure.lang.ExceptionInfo e
       {:error (ex-message e)})))
 
-;; The shell: the only functions that touch the file system or the streams
+;; The shell: the only functions that touch the file system, git, or streams
 
 (defn rel-posix [root path]
   (str/replace (str (fs/relativize root path)) "\\" "/"))
 
 (defn discover-plan-dirs
-  "Return sequence of `[plan-name dir-path]` for every plan under `root` (including `archive/<plan>`)."
+  "Return sequence of `[plan-name dir-path]` for every direct subdirectory under `root`."
   [root-path]
-  (let [top-dirs (->> (fs/list-dir root-path)
-                      (filter fs/directory?)
-                      (sort-by fs/file-name))]
-    (mapcat (fn [d]
-              (let [dname (fs/file-name d)]
-                (if (= "archive" dname)
-                  (for [sub (->> (fs/list-dir d) (filter fs/directory?) (sort-by fs/file-name))]
-                    [(str "archive/" (fs/file-name sub)) sub])
-                  [[dname d]])))
-            top-dirs)))
+  (->> (fs/list-dir root-path)
+       (filter fs/directory?)
+       (sort-by fs/file-name)
+       (map (fn [d] [(fs/file-name d) d]))))
 
 (defn readme-file? [path]
   (= "readme.md" (str/lower-case (fs/file-name path))))
 
 (defn read-plan
-  "Read all plan nodes (optionally filtered to one plan) and stray markdown files under `root`."
+  "Read all plan nodes under `root` (and stray root markdown files). `plan-filter` is recorded for matching."
   ([root] (read-plan root nil))
   ([root plan-filter]
    (let [root-path (fs/path root)
          all-plan-dirs (discover-plan-dirs root-path)
-         plan-dirs (if plan-filter
-                     (filter (fn [[pname _]]
-                               (or (= pname plan-filter) (= (fs/file-name pname) plan-filter)))
-                             all-plan-dirs)
-                     all-plan-dirs)
-         node-paths (for [[plan-name dir] plan-dirs
+         matched (if plan-filter
+                   (filter (fn [[pname _]] (= pname plan-filter)) all-plan-dirs)
+                   all-plan-dirs)
+         node-paths (for [[plan-name dir] all-plan-dirs
                           path (sort (fs/glob dir "**.md"))
                           :when (not (readme-file? path))]
                       [plan-name path])
          files (mapv (fn [[plan path]]
                        (let [text (slurp (str path))
-                             [block fm-problems] (frontmatter text)
+                             [block body fm-problems] (split-frontmatter text)
                              [doc yaml-problems] (if block (parse-yaml-block block) [nil []])]
                          {:plan plan
                           :relpath (rel-posix root-path path)
                           :stem (fs/strip-ext (fs/file-name path))
                           :document doc
+                          :body body
                           :problems (into fm-problems yaml-problems)}))
                      node-paths)
          strays (if plan-filter
@@ -652,7 +1097,53 @@
                   (vec (for [path (sort (fs/glob root-path "*.md"))
                              :when (not (readme-file? path))]
                          (rel-posix root-path path))))]
-     {:files files :strays strays :matched-plans (count plan-dirs)})))
+     {:files files :strays strays :matched-plans (count matched)})))
+
+(defn check-node-staleness
+  "Run `git log --oneline <observed-commit>..HEAD -- <touches...>` for a node."
+  [repo-dir node]
+  (let [sha (get-in node [:meta "observed-commit"])
+        touches (node-touches node)]
+    (when (and (non-blank-string? sha) (seq touches))
+      (let [cmd (into ["git" "-C" (str repo-dir) "log" "--oneline" (str sha "..HEAD") "--"] touches)
+            res (apply p/shell {:out :string :err :string :continue true} cmd)]
+        (if (zero? (:exit res))
+          (let [commits (->> (str/split-lines (or (:out res) ""))
+                             (remove str/blank?)
+                             vec)]
+            (when (seq commits)
+              {:observed-commit sha :commits commits}))
+          {:observed-commit sha :error (str/trim (or (:err res) "git log failed"))})))))
+
+(defn compute-staleness
+  "Compute `{node-id stale-info}` for all selected nodes when `--stale` is requested."
+  [root graph plan-filter]
+  (let [repo-dir (or (fs/parent (fs/canonicalize root)) root)
+        nodes (select-nodes graph plan-filter)]
+    (into {}
+          (keep (fn [n]
+                  (when-let [info (check-node-staleness repo-dir n)]
+                    [(:id n) info]))
+                nodes))))
+
+(defn staleness-warnings [graph stale-map]
+  (vec
+   (for [[nid {:keys [observed-commit commits error]}] (sort-by key stale-map)
+         :let [node (get graph nid)
+               ctx {:where (:where node) :plan (:plan node) :node nid}]]
+     (if error
+       (make-problem "warning" "stale-check-failed"
+                     (str "could not check `observed-commit` `" observed-commit "`: " error)
+                     ctx)
+       (make-problem "warning" "stale"
+                     (str "`observed-commit` `" observed-commit "` is stale: "
+                          (count commits) " commit(s) modified touched paths since " observed-commit)
+                     (assoc ctx :commits commits))))))
+
+(defn filter-load-problems [load-problems plan-filter]
+  (if plan-filter
+    (filterv #(= plan-filter (:plan %)) load-problems)
+    load-problems))
 
 (defn -main [& argv]
   (let [parsed (parse-args argv)]
@@ -670,29 +1161,66 @@
           2)
 
       :else
-      (let [root (fs/path (:plans parsed))
-            raw (read-plan root (:plan-filter parsed))]
-        (if (and (:plan-filter parsed) (zero? (:matched-plans raw)))
-          (do (binding [*out* *err*] (println (str "error: no plan named `" (:plan-filter parsed) "`")))
+      (let [{:keys [command plan-filter stale? json?]} parsed
+            root (fs/path (:plans parsed))
+            raw (read-plan root plan-filter)]
+        (if (and plan-filter (zero? (:matched-plans raw)))
+          (do (binding [*out* *err*] (println (str "error: no plan named `" plan-filter "`")))
               2)
-          (let [[graph load-problems] (build raw)
-                problems (into load-problems (check graph))]
-            (when (= "ready" (:command parsed))
-              (doseq [n (ready graph)]
-                (println (:id n))))
-            (binding [*out* *err*]
-              (doseq [problem problems]
-                (println problem)))
-            (if (seq problems)
-              1
-              (case (:command parsed)
-                "status"
-                (let [{:keys [output error]} (status-report graph parsed)]
-                  (if error
-                    (do (binding [*out* *err*] (println (str "error: " error))) 2)
-                    (do (print output) (flush) 0)))
+          (let [[graph all-load-problems] (build raw)
+                load-problems (filter-load-problems all-load-problems plan-filter)
+                errors (into load-problems (check graph plan-filter))
+                stale-map (if stale? (compute-staleness root graph plan-filter) {})
+                warnings (if stale? (staleness-warnings graph stale-map) [])]
+            (case command
+              "check"
+              (if json?
+                (do (println (json/generate-string {:ok (empty? errors)
+                                                    :errors errors
+                                                    :warnings warnings}))
+                    (if (seq errors) 1 0))
+                (do (binding [*out* *err*]
+                      (doseq [e errors]
+                        (println (format-problem e)))
+                      (doseq [w warnings]
+                        (println (str "warning: " (format-problem w)))))
+                    (if (seq errors) 1 0)))
 
-                0))))))))
+              "ready"
+              (if (seq errors)
+                (do (binding [*out* *err*]
+                      (doseq [e errors]
+                        (println (format-problem e))))
+                    1)
+                (do (if json?
+                      (println (json/generate-string (ready-json-data graph plan-filter)))
+                      (do (print (format-ready-report graph plan-filter))
+                          (flush)))
+                    0))
+
+              "status"
+              (if (seq errors)
+                (do (binding [*out* *err*]
+                      (doseq [e errors]
+                        (println (format-problem e))))
+                    1)
+                (if json?
+                  (do (println (json/generate-string (status-json-data graph (assoc parsed :stale-map stale-map))))
+                      0)
+                  (let [{:keys [output error]} (status-report graph (assoc parsed :stale-map stale-map))]
+                    (if error
+                      (do (binding [*out* *err*] (println (str "error: " error))) 2)
+                      (do (print output) (flush) 0)))))
+
+              "graph"
+              (if (seq errors)
+                (do (binding [*out* *err*]
+                      (doseq [e errors]
+                        (println (format-problem e))))
+                    1)
+                (do (print (graph-report graph parsed))
+                    (flush)
+                    0)))))))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (System/exit (apply -main *command-line-args*)))
