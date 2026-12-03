@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: in-progress
 needs: [aggregator-picks]
 touches:
   - skills/*/SKILL.md

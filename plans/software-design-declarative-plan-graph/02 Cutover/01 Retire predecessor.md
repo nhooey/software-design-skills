@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs: [tests-and-packaging]
 touches:
   - coding-agent-skills/skills/coding-agent-plans-as-graph/
