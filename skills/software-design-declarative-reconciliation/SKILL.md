@@ -117,4 +117,5 @@ came from; don't apply it from memory.
 
 - `config-hygiene-shipped-defaults`: the total, layered configuration, with provenance, that the desired state is built from.
 - `design-hygiene-find-implicit-models`: finding the state and state machine a step-by-step tool keeps implicitly, before declaring it.
+- `software-design-declarative-plan-graph`: structuring project plans as declarative observed-state, desired-state, and transition nodes.
 - `writing-hygiene-declarative-statements`: the before → after notation and postconditions a plan preview is written in.

@@ -1,6 +1,6 @@
 ---
 title: Skill and scripts
-state: proposed
+state: implemented
 kind: transition
 part-of: format-and-cli
 touches:
@@ -53,7 +53,7 @@ Create `skills/software-design-declarative-plan-graph/` with the audience-neutra
 - Add `scripts/plans.clj` and a self-contained post-edit hook wrapper (`scripts/plans_check_hook.clj`) in pure functional Babashka invoking `packages.<system>.plans`, with no `:deps` in `bb.edn`, zero runtime downloads, and no Python or `yq-go` dependency.
 - Use built-in `babashka.cli`, `clj-yaml.core`, and `babashka.fs` for CLI parsing, YAML frontmatter, and filesystem traversal.
 - Use Nix-pinned `metosin/malli` for declarative frontmatter schema validation (strictly accepting `desired-state`, `observed-state`, and `transition`, requiring `observed-at` ISO date/timestamp on `observed-state` and allowing `observed-commit` SHA) and error reporting.
-- Use Nix-pinned `com.stuartsierra/dependency` for `needs` DAG topological sorting, cycle detection, and transitive dependency queries.
+- Use Nix-pinned `aysylu/loom` for `needs` DAG topological sorting, cycle detection, and transitive dependency queries.
 
 ## Postconditions
 

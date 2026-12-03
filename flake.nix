@@ -98,6 +98,49 @@
             p.bats-assert
           ]);
 
+          # Nix-pinned Clojure JARs for the Babashka `plans` CLI and its test suite.
+          plansClasspath = pkgs.lib.concatStringsSep ":" [
+            (pkgs.fetchurl {
+              url = "https://repo.clojars.org/metosin/malli/0.20.4/malli-0.20.4.jar";
+              hash = "sha256-iEAXd9gINr9al8uWgi/J3IsYgNiylivRevwL/IvuQ7o=";
+            })
+            (pkgs.fetchurl {
+              url = "https://repo.clojars.org/aysylu/loom/1.0.2/loom-1.0.2.jar";
+              hash = "sha256-SIXsyrt3R7ZhkS99WFr25ANHL/a7dJ0/kfTUTREMkdY=";
+            })
+            (pkgs.fetchurl {
+              url = "https://repo.clojars.org/borkdude/dynaload/0.3.5/dynaload-0.3.5.jar";
+              hash = "sha256-CIfAzbmvzs18SW6iWKMuQ6py52bz8GMuG9D1JFyowkw=";
+            })
+          ];
+
+          plansScripts = pkgs.lib.fileset.toSource {
+            root = ./skills/software-design-declarative-plan-graph/scripts;
+            fileset = ./skills/software-design-declarative-plan-graph/scripts;
+          };
+
+          # Nix-wrapped Babashka `plans` CLI with pinned classpath and zero runtime downloads.
+          plans = pkgs.writeShellApplication {
+            name = "plans";
+            runtimeInputs = [ pkgs.babashka ];
+            text = ''
+              exec bb -cp "${plansClasspath}:${plansScripts}" "${plansScripts}/plans.clj" "$@"
+            '';
+          };
+
+          # Self-contained post-edit hook wrapper wired to `packages.<system>.plans`.
+          plans-check-hook = pkgs.writeShellApplication {
+            name = "plans-check-hook";
+            runtimeInputs = [
+              pkgs.babashka
+              plans
+            ];
+            text = ''
+              export PLANS_BIN="${pkgs.lib.getExe plans}"
+              exec "${plansScripts}/plans-check-hook.sh" "$@"
+            '';
+          };
+
           # The repository's own commands (test / list / update-locks). `nix`
           # is left to the caller's PATH so the tool runs the user's Nix.
           design-skills = pkgs.writeShellApplication {
@@ -112,7 +155,9 @@
           };
         in
         {
-          packages = base.packages.${system};
+          packages = base.packages.${system} // {
+            inherit plans plans-check-hook;
+          };
 
           apps = base.apps.${system};
 
@@ -123,7 +168,38 @@
               package = design-skills;
               help = "Run the bats tests, list skills, update each skill's flake.lock";
             }
+            {
+              category = "dev";
+              name = "plans";
+              package = plans;
+              help = "Validate and inspect declarative plan trees under plans/";
+            }
           ];
+
+          # Babashka unit and hook tests for `software-design-declarative-plan-graph`.
+          checks.plans =
+            pkgs.runCommand "software-design-declarative-plan-graph-tests"
+              {
+                src = pkgs.lib.fileset.toSource {
+                  root = ./skills/software-design-declarative-plan-graph;
+                  fileset = pkgs.lib.fileset.unions [
+                    ./skills/software-design-declarative-plan-graph/scripts
+                    ./skills/software-design-declarative-plan-graph/tests
+                  ];
+                };
+                nativeBuildInputs = [
+                  pkgs.babashka
+                  pkgs.bash
+                  plans
+                ];
+              }
+              ''
+                export HOME=$TMPDIR
+                export PLANS_BIN="${pkgs.lib.getExe plans}"
+                cd "$src/tests"
+                bb -cp "${plansClasspath}:../scripts:." test
+                touch "$out"
+              '';
 
           # The bats suite under tests/: each skill's frontmatter, every
           # relative link in the tracked Markdown, each preferences section's

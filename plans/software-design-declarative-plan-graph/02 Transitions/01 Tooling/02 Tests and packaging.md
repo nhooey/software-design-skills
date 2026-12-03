@@ -1,6 +1,6 @@
 ---
 title: Tests and packaging
-state: proposed
+state: implemented
 kind: transition
 part-of: format-and-cli
 needs: [skill-and-scripts]
@@ -23,7 +23,7 @@ Add the Babashka test suite for `plans.clj` and `plans_check_hook.clj`, expose `
 
 ## Transition
 
-- Expose `packages.<system>.plans` in `flake.nix` as a Nix-wrapped Babashka CLI with `metosin/malli` and `com.stuartsierra/dependency` pinned on its classpath through Nix (no `:deps` in `bb.edn` and zero runtime downloads), and ship `software-design-skills`'s own self-contained post-edit hook wrapper invoking `packages.<system>.plans`.
+- Expose `packages.<system>.plans` in `flake.nix` as a Nix-wrapped Babashka CLI with `metosin/malli` and `aysylu/loom` pinned on its classpath through Nix (no `:deps` in `bb.edn` and zero runtime downloads), and ship `software-design-skills`'s own self-contained post-edit hook wrapper invoking `packages.<system>.plans`.
 - Port and expand the unit and integration tests under `skills/software-design-declarative-plan-graph/tests/`:
   - `plans` commands and traversal:
     - `check`, `ready`, and `status`
@@ -33,7 +33,7 @@ Add the Babashka test suite for `plans.clj` and `plans_check_hook.clj`, expose `
     - `desired-state`, `observed-state`, and `transition` kinds
     - `observed-at` and `observed-commit` staleness validation
     - Malli schema error reporting
-    - `com.stuartsierra/dependency` cycle detection and transitive dependency queries
+    - `aysylu/loom` cycle detection and transitive dependency queries
   - Post-edit hook tests for `plans_check_hook.clj`
 - Add a Babashka check derivation in `flake.nix` so `nix flake check` runs the `plans` and hook test suites against the Nix-pinned classpath alongside `checks.bats` and `checks.treefmt`.
 - Ensure `skills/software-design-declarative-plan-graph/scripts/` is packaged by `agent-skill-flake` with executable permissions preserved.
