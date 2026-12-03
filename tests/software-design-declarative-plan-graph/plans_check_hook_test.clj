@@ -7,7 +7,7 @@
             [plans-check-hook :as hook]))
 
 (def hook-script
-  (str (fs/canonicalize "../scripts/plans-check-hook.sh")))
+  (str (fs/canonicalize "../../skills/software-design-declarative-plan-graph/scripts/plans-check-hook.sh")))
 
 (def missing-finding {:where "p/a.md" :code "missing-link" :message "`needs` names `gone`, which has no node"})
 (def other-finding {:where "p/b.md" :code "schema" :message "`state`: missing required key"})
