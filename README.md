@@ -25,7 +25,7 @@ Each skill is a self-contained directory under [`skills/`](skills/) with a
 | [`design-hygiene-names-from-precedent`](skills/design-hygiene-names-from-precedent/SKILL.md)                         | Before coining a name for a tool, option, file, package or concept, find what the wider ecosystem and the immediate stack already call it, and use that name with its meaning, showing the precedent beside each proposal.                    |
 | [`design-hygiene-parsers-over-regular-expressions`](skills/design-hygiene-parsers-over-regular-expressions/SKILL.md) | Read, edit and write structured text with the format's own parser and serializer for the language at hand, never a regular expression, awk or a string template, with a table of parsers per format and checks to enforce it.                 |
 | [`design-hygiene-refactoring-and-prefactoring`](skills/design-hygiene-refactoring-and-prefactoring/SKILL.md)         | Refactor at the points the project has chosen, before every change, before plans, when the change is hard, occasionally or only when asked, asking once and saving the answer, never changing behaviour and never in the change's own commit. |
-| [`software-design-declarative-plan-graph`](skills/software-design-declarative-plan-graph/SKILL.md)                   | Model project plans as a declarative nested graph of Markdown nodes under `plans/`, separating observed state, desired state, and idempotent transitions, validated by the Nix-packaged Babashka `plans` CLI.                                 |
+| [`software-design-declarative-plan-graph`](skills/software-design-declarative-plan-graph/SKILL.md)                   | Model project plans as a domain-first tree of Markdown nodes under `plans/` with inline observed state, desired state, and transition sections, validated by the `plans` CLI.                                                                 |
 | [`software-design-declarative-reconciliation`](skills/software-design-declarative-reconciliation/SKILL.md)           | Desired state reconciled against observed state, through a semantic diff, a plan of operations with postconditions and an idempotent apply, over state in a normal form.                                                                      |
 
 ## Install
@@ -52,7 +52,7 @@ Package outputs:
 - `agent-skill-nhooey-design-hygiene-refactoring-and-prefactoring`
 - `agent-skill-nhooey-software-design-declarative-plan-graph`
 - `agent-skill-nhooey-software-design-declarative-reconciliation`
-- `plans` — Nix-wrapped Babashka CLI (`plans check`, `plans ready`, `plans status`) with pinned classpath
+- `plans` — Nix-wrapped Babashka CLI (`plans check`, `plans ready`, `plans status`, `plans graph`) with pinned classpath
 - `plans-check-hook` — self-contained post-edit hook wrapper invoking `plans`
 
 ## Development

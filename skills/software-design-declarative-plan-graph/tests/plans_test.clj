@@ -1,5 +1,7 @@
 (ns plans-test
   (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [plans :as plans]))
@@ -13,20 +15,28 @@
       (finally
         (fs/delete-tree tmp)))))
 
-(defn- write-node [root folder filename meta-map]
-  (let [title (or (get meta-map :title)
-                  (-> filename (str/replace "-" " ") str/capitalize))
-        full-meta (merge {:title title :kind "transition"} meta-map)
-        fm-lines (for [[k v] full-meta]
-                   (let [kname (str/replace (name k) "_" "-")]
-                     (if (sequential? v)
-                       (str kname ": [" (str/join ", " v) "]")
-                       (str kname ": " v))))
-        content (str (str/join "\n" (concat ["---"] fm-lines ["---" "" (str "# " title) "" "Body."])) "\n")
-        target (fs/path root folder (str filename ".md"))]
-    (fs/create-dirs (fs/parent target))
-    (spit (str target) content)
-    target))
+(defn- write-node
+  "Write a v2 plan node. `:title` sets `# Title`, `:sections` defaults to `[\"Desired state\" \"Transition\"]`."
+  ([root folder filename meta-map]
+   (write-node root folder filename meta-map {}))
+  ([root folder filename meta-map {:keys [title sections body]}]
+   (let [heading (if (contains? {:title title} :title)
+                   (or title (-> filename (str/replace #"^\d+\s+" "") (str/replace "-" " ") str/capitalize))
+                   (-> filename (str/replace #"^\d+\s+" "") (str/replace "-" " ") str/capitalize))
+         fm-lines (for [[k v] meta-map]
+                    (let [kname (str/replace (name k) "_" "-")]
+                      (if (sequential? v)
+                        (str kname ": [" (str/join ", " v) "]")
+                        (str kname ": " v))))
+         secs (if (some? sections) sections ["Desired state" "Transition"])
+         body-text (or body
+                       (str (when heading (str "# " heading "\n\n"))
+                            (str/join "\n\n" (map #(str "## " % "\n\nDetails.") secs))))
+         content (str (str/join "\n" (concat ["---"] fm-lines ["---" "" body-text])) "\n")
+         target (fs/path root folder (str filename ".md"))]
+     (fs/create-dirs (fs/parent target))
+     (spit (str target) content)
+     target)))
 
 (defn- run-cmd
   ([root command] (run-cmd root command nil))
@@ -39,82 +49,193 @@
                 (apply plans/-main args))]
      [code (str out) (str err)])))
 
-(deftest valid-graph-checks-clean
+(deftest valid-domain-first-graph-checks-clean
   (with-temp-plan
     (fn [root]
-      (write-node root "skills/00 Observed state" "Current skills"
-                  {:kind "observed-state"
-                   :state "implemented"
-                   :observed-at "2026-12-03"
-                   :observed-commit "3961067"})
-      (write-node root "skills/01 Desired state" "Uniform skills"
-                  {:kind "desired-state" :state "approved"})
-      (write-node root "skills/02 Transitions" "01 Skill lists"
-                  {:state "implemented" :part-of "uniform-skills"})
-      (write-node root "skills/02 Transitions" "02 Lock wave"
-                  {:state "approved" :part-of "uniform-skills" :needs ["skill-lists"]})
+      (write-node root "skills/01 Core" "01 Skill lists"
+                  {:state "implemented" :touches ["skills/"]}
+                  {:sections ["Observed state" "Desired state" "Transition"]})
+      (write-node root "skills/01 Core" "02 Lock wave"
+                  {:state "approved" :needs ["skill-lists"] :touches ["flake.lock"]})
+      (write-node root "skills/01 Core" "Uniform skills"
+                  {:state "approved" :needs ["skill-lists" "lock-wave"]}
+                  {:sections ["Desired state"]})
       (is (= [0 "" ""] (run-cmd root "check"))))))
 
-(deftest observed-state-requires-valid-observed-at-and-validates-observed-commit
+(deftest closed-six-field-schema-rejects-legacy-and-unknown-keys
   (with-temp-plan
     (fn [root]
-      ;; Missing observed-at on observed-state
-      (write-node root "p/00 Observed state" "Missing date"
-                  {:kind "observed-state" :state "implemented"})
-      ;; Invalid observed-at date
-      (write-node root "p/00 Observed state" "Bad date"
-                  {:kind "observed-state" :state "implemented" :observed-at "not-a-date"})
-      ;; Invalid observed-commit SHA
-      (write-node root "p/00 Observed state" "Bad sha"
-                  {:kind "observed-state" :state "implemented" :observed-at "2026-12-03T13:22:01Z" :observed-commit "xyz123"})
-      ;; Valid ISO timestamp + full SHA
-      (write-node root "p/00 Observed state" "Valid snapshot"
-                  {:kind "observed-state" :state "implemented" :observed-at "2026-12-03T13:22:01Z" :observed-commit "39610675cae9ef06b2e8ffa280ca0dd172cc6ca9"})
-      ;; observed-at / observed-commit disallowed on desired-state and transition
-      (write-node root "p/01 Desired state" "Wrong kind date"
-                  {:kind "desired-state" :state "proposed" :observed-at "2026-12-03"})
-      (write-node root "p/02 Transitions" "Wrong kind sha"
-                  {:kind "transition" :state "proposed" :observed-commit "3961067"})
+      (write-node root "p" "legacy-fields"
+                  {:state "proposed"
+                   :title "Old"
+                   :kind "transition"
+                   :part-of "x"
+                   :observed-at "2026-12-03"
+                   :after ["a"]
+                   :owner "me"
+                   :implemented-by "abc"
+                   :cost "low"})
+      (write-node root "p" "bad-state" {:state "superseded"})
+      (write-node root "p" "bad-sha" {:state "proposed" :observed-commit "xyz123"})
+      (write-node root "p" "bad-superseded" {:state "proposed" :superseded-by "good"})
+      (write-node root "p" "good" {:state "approved" :observed-commit "3961067"})
+      (write-node root "p" "dropped-ok" {:state "dropped" :superseded-by "good"})
       (let [[code _ err] (run-cmd root "check")]
         (is (= 1 code))
-        (is (str/includes? err "Missing date.md: an `observed-state` node requires `observed-at`"))
-        (is (str/includes? err "Bad date.md: `observed-at`: must be an ISO date (YYYY-MM-DD) or ISO-8601 timestamp"))
-        (is (str/includes? err "Bad sha.md: `observed-commit`: must be a 7-40 character hexadecimal git commit SHA"))
-        (is (not (str/includes? err "Valid snapshot.md")))
-        (is (str/includes? err "Wrong kind date.md: `observed-at` is only valid on `observed-state` nodes"))
-        (is (str/includes? err "Wrong kind sha.md: `observed-commit` is only valid on `observed-state` nodes"))))))
+        (is (str/includes? err "legacy-fields.md: `title`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `kind`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `part-of`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `observed-at`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `after`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `owner`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `implemented-by`: disallowed key"))
+        (is (str/includes? err "legacy-fields.md: `cost`: disallowed key"))
+        (is (str/includes? err "bad-state.md: `state`: must be one of proposed, approved, in-progress, implemented, dropped"))
+        (is (str/includes? err "bad-sha.md: `observed-commit`: must be a 7-40 character hexadecimal git commit SHA"))
+        (is (str/includes? err "bad-superseded.md: `superseded-by` is only valid when `state` is `dropped`"))
+        (is (not (str/includes? err "good.md")))
+        (is (not (str/includes? err "dropped-ok.md")))))))
 
-(deftest ready-lists-approved-nodes-whose-needs-are-implemented
+(deftest body-requires-h1-title-and-recognized-section
   (with-temp-plan
     (fn [root]
-      (write-node root "p" "a" {:state "implemented"})
-      (write-node root "p" "b" {:state "in-progress"})
-      (write-node root "p" "c" {:state "approved" :needs ["a"]})
-      (write-node root "p" "d" {:state "approved" :needs ["a" "b"]})
-      (write-node root "p" "e" {:state "proposed"})
-      (let [[code out _] (run-cmd root "ready")]
+      (write-node root "p" "no-h1" {:state "proposed"}
+                  {:body "## Desired state\n\nInvariant.\n"})
+      (write-node root "p" "no-section" {:state "proposed"}
+                  {:body "# Just a title\n\n## Notes\n\nNo standard section.\n"})
+      (write-node root "p" "fenced-only" {:state "proposed"}
+                  {:body "# Fenced\n\n```markdown\n## Desired state\n```\n"})
+      (write-node root "p" "ok-observed" {:state "proposed"}
+                  {:sections ["Observed state"]})
+      (let [[code _ err] (run-cmd root "check")]
+        (is (= 1 code))
+        (is (str/includes? err "no-h1.md: missing `# Title` heading"))
+        (is (str/includes? err "no-section.md: must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`"))
+        (is (str/includes? err "fenced-only.md: must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`"))
+        (is (not (str/includes? err "ok-observed.md")))))))
+
+(deftest plan-scoped-ids-allow-same-slug-across-plans-and-cross-plan-refs
+  (with-temp-plan
+    (fn [root]
+      (write-node root "plan-a" "01 Setup" {:state "implemented"})
+      (write-node root "plan-b" "01 Setup" {:state "approved" :needs ["plan-a/setup"]})
+      (write-node root "plan-b" "02 Follow up" {:state "approved" :needs ["setup"]})
+      (is (= [0 "" ""] (run-cmd root "check")))
+      (is (= [0 "" ""] (run-cmd root "check" ["plan-b"])))))
+  (with-temp-plan
+    (fn [root]
+      (write-node root "plan-a/sub1" "01 Same" {:state "proposed"})
+      (write-node root "plan-a/sub2" "02 Same" {:state "proposed"})
+      (let [[code _ err] (run-cmd root "check")]
+        (is (= 1 code))
+        (is (str/includes? err "id `same` is also"))))))
+
+(deftest lifecycle-invariants-enforced
+  (with-temp-plan
+    (fn [root]
+      (write-node root "p" "open-dep" {:state "approved"})
+      (write-node root "p" "dropped-dep" {:state "dropped"})
+      (write-node root "p" "bad-done" {:state "implemented" :needs ["open-dep"]})
+      (write-node root "p" "bad-done-dropped" {:state "implemented" :needs ["dropped-dep"]})
+      (write-node root "p" "bad-open-dropped" {:state "approved" :needs ["dropped-dep"]})
+      (write-node root "p" "dropped-needs-open" {:state "dropped" :needs ["open-dep"]})
+      (let [[code _ err] (run-cmd root "check")]
+        (is (= 1 code))
+        (is (str/includes? err "bad-done.md: `implemented` node cannot need `open-dep` (state: `approved`)"))
+        (is (str/includes? err "bad-done-dropped.md: `implemented` node cannot need `dropped-dep` (state: `dropped`)"))
+        (is (str/includes? err "bad-open-dropped.md: open node (`approved`) cannot need dropped node `dropped-dep`"))
+        (is (not (str/includes? err "dropped-needs-open.md")))))))
+
+(deftest check-json-emits-structured-diagnostics
+  (with-temp-plan
+    (fn [root]
+      (write-node root "p" "broken" {:state "approved" :needs ["missing"]})
+      (let [[code out err] (run-cmd root "check" ["--json"])
+            parsed (json/parse-string out true)]
+        (is (= 1 code))
+        (is (= "" err))
+        (is (false? (:ok parsed)))
+        (is (= 1 (count (:errors parsed))))
+        (is (= "missing-link" (:code (first (:errors parsed)))))
+        (is (= "p/broken.md" (:where (first (:errors parsed)))))))))
+
+(deftest stale-detection-checks-git-history-against-touches
+  (let [tmp (fs/create-temp-dir {:prefix "plans-stale-test-"})
+        plans-dir (fs/path tmp "plans")]
+    (try
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "init" "-q")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "config" "user.email" "test@example.com")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "config" "user.name" "Test")
+      (spit (str (fs/path tmp "tracked.txt")) "v1\n")
+      (spit (str (fs/path tmp "untouched.txt")) "v1\n")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "add" "tracked.txt" "untouched.txt")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "commit" "-q" "-m" "initial")
+      (let [sha (str/trim (:out (p/shell {:dir (str tmp) :out :string} "git" "rev-parse" "--short" "HEAD")))]
+        (spit (str (fs/path tmp "tracked.txt")) "v2\n")
+        (p/shell {:dir (str tmp) :out :string :err :string} "git" "add" "tracked.txt")
+        (p/shell {:dir (str tmp) :out :string :err :string} "git" "commit" "-q" "-m" "modify tracked")
+        (write-node plans-dir "p" "stale-node"
+                    {:state "approved" :observed-commit sha :touches ["tracked.txt"]}
+                    {:sections ["Observed state" "Desired state"]})
+        (write-node plans-dir "p" "fresh-node"
+                    {:state "approved" :observed-commit sha :touches ["untouched.txt"]}
+                    {:sections ["Observed state" "Desired state"]})
+        ;; Without --stale: clean
+        (is (= [0 "" ""] (run-cmd plans-dir "check")))
+        ;; With --stale: warning on stale-node, exit 0
+        (let [[code out err] (run-cmd plans-dir "check" ["--stale"])]
+          (is (= 0 code))
+          (is (= "" out))
+          (is (str/includes? err "warning: p/stale-node.md:"))
+          (is (not (str/includes? err "fresh-node.md"))))
+        ;; With --stale --json
+        (let [[code out _] (run-cmd plans-dir "check" ["--stale" "--json"])
+              parsed (json/parse-string out true)]
+          (is (= 0 code))
+          (is (true? (:ok parsed)))
+          (is (= 1 (count (:warnings parsed))))
+          (is (= "stale" (:code (first (:warnings parsed))))))
+        ;; Status --stale shows indicator
+        (let [[code out _] (run-cmd plans-dir "status" ["--stale"])]
+          (is (= 0 code))
+          (is (str/includes? out "⚠️ stale (1)"))))
+      (finally
+        (fs/delete-tree tmp)))))
+
+(deftest ready-validates-first-filters-transitions-and-groups-parallel-waves
+  (with-temp-plan
+    (fn [root]
+      ;; Invalid graph emits nothing to stdout on ready
+      (write-node root "p" "bad" {:state "approved" :needs ["nowhere"]})
+      (let [[code out err] (run-cmd root "ready")]
+        (is (= 1 code))
+        (is (= "" out))
+        (is (str/includes? err "which has no node")))))
+  (with-temp-plan
+    (fn [root]
+      (write-node root "p" "done" {:state "implemented"})
+      (write-node root "p" "active" {:state "in-progress" :touches ["src/auth/"]})
+      (write-node root "p" "goal-only" {:state "approved" :needs ["done"]}
+                  {:sections ["Desired state"]})
+      (write-node root "p" "t1" {:state "approved" :needs ["done"] :touches ["src/api/"]})
+      (write-node root "p" "t2" {:state "approved" :needs ["done"] :touches ["src/ui/"]})
+      (write-node root "p" "t3" {:state "approved" :needs ["done"] :touches ["src/api/routes.clj"]})
+      (write-node root "p" "t4-conflict-ip" {:state "approved" :needs ["done"] :touches ["src/auth/login.clj"]})
+      (let [[code out err] (run-cmd root "ready" ["p" "--json"])
+            parsed (json/parse-string out true)]
         (is (= 0 code))
-        (is (= ["c"] (str/split-lines (str/trim out))))))))
-
-(deftest unknown-state-and-legacy-kinds-are-rejected-by-malli
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "bad-state" {:state "bogus"})
-      (write-node root "p" "legacy-end" {:kind "end-state" :state "proposed"})
-      (write-node root "p" "legacy-impl" {:kind "implementation" :state "proposed"})
-      (write-node root "p" "legacy-sched" {:kind "schedule" :state "proposed"})
-      (let [[code _ err] (run-cmd root "check")]
-        (is (= 1 code))
-        (is (str/includes? err "bad-state.md: `state`: must be one of"))
-        (is (str/includes? err "legacy-end.md: `kind`: must be one of desired-state, observed-state, transition"))
-        (is (str/includes? err "legacy-impl.md: `kind`: must be one of desired-state, observed-state, transition"))
-        (is (str/includes? err "legacy-sched.md: `kind`: must be one of desired-state, observed-state, transition"))))))
-
-(deftest links-must-name-existing-nodes
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "x" {:state "approved" :needs ["nowhere"]})
-      (is (str/includes? (nth (run-cmd root "check") 2) "`needs` names `nowhere`, which has no node")))))
+        (is (= "" err))
+        ;; goal-only is excluded, t1 + t2 in wave 1, t3 in wave 2, t4 in conflicts
+        (is (= [["t1" "t2"] ["t3"]]
+               (mapv #(mapv :slug %) (:waves parsed))))
+        (is (= ["t4-conflict-ip"]
+               (mapv :slug (:conflicts parsed)))))
+      (let [[code out _] (run-cmd root "ready" ["p"])]
+        (is (= 0 code))
+        (is (str/includes? out "Wave 1 (parallel):"))
+        (is (str/includes? out "Wave 2 (parallel):"))
+        (is (str/includes? out "Conflicting with in-progress:"))
+        (is (not (str/includes? out "goal-only")))))))
 
 (deftest dependency-graph-cycles-and-transitive-queries
   (with-temp-plan
@@ -126,9 +247,9 @@
       (let [[graph load-probs] (plans/build (plans/read-plan root))]
         (is (empty? load-probs))
         (is (empty? (plans/check graph)))
-        (is (= #{"a" "b" "c"} (plans/transitive-needs graph "d")))
-        (is (= #{"b" "c" "d"} (plans/transitive-dependents graph "a")))
-        (is (= ["a" "b" "c" "d"] (plans/topo-sort-nodes graph "needs"))))))
+        (is (= #{"p/a" "p/b" "p/c"} (plans/transitive-needs graph "p/d")))
+        (is (= #{"p/b" "p/c" "p/d"} (plans/transitive-dependents graph "p/a")))
+        (is (= ["p/a" "p/b" "p/c" "p/d"] (plans/topo-sort-nodes graph))))))
   (with-temp-plan
     (fn [root]
       (write-node root "p" "x" {:state "approved" :needs ["y"]})
@@ -141,170 +262,103 @@
         (is (str/includes? err "y"))
         (is (str/includes? err "z"))))))
 
-(deftest after-is-only-for-transition-nodes
+(deftest status-renders-totals-goal-badges-and-rollups
   (with-temp-plan
     (fn [root]
-      (write-node root "p" "x" {:state "approved"})
-      (write-node root "p" "y" {:kind "desired-state" :state "approved" :after ["x"]})
-      (write-node root "p" "wave-2" {:kind "transition" :state "approved" :after ["x"]})
-      (let [err (nth (run-cmd root "check") 2)]
-        (is (str/includes? err "p/y.md: `after` is run order, so only `transition` nodes carry it"))
-        (is (not (str/includes? err "wave-2")))))))
-
-(deftest superseded-names-its-replacement
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "new" {:state "approved"})
-      (write-node root "p" "old" {:state "superseded"})
-      (is (str/includes? (nth (run-cmd root "check") 2) "a superseded node requires `superseded-by`")))))
-
-(deftest malli-reports-disallowed-keys-and-missing-fields
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "x" {:state "approved" :colour "red"})
-      (spit (str (fs/path root "p" "bare.md")) "# No frontmatter\n")
-      (spit (str (fs/path root "p" "missing.md")) "---\ntitle: Only title\n---\n")
-      (let [err (nth (run-cmd root "check") 2)]
-        (is (str/includes? err "p/x.md: `colour`: disallowed key"))
-        (is (str/includes? err "p/bare.md: no frontmatter"))
-        (is (str/includes? err "p/missing.md: `kind`: missing required key"))
-        (is (str/includes? err "p/missing.md: `state`: missing required key"))))))
-
-(deftest stray-nodes-at-root-are-reported
-  (with-temp-plan
-    (fn [root]
-      (spit (str (fs/path root "stray.md")) "---\ntitle: S\n---\n")
-      (is (str/includes? (nth (run-cmd root "check") 2) "stray.md: a node goes in a plan folder")))))
-
-(deftest ids-are-unique-across-plans
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p1" "same" {:state "proposed"})
-      (write-node root "p2" "same" {:state "proposed"})
-      (is (str/includes? (nth (run-cmd root "check") 2) "id `same` is also")))))
-
-(deftest yaml-wrapped-lists-comments-and-errors
-  (with-temp-plan
-    (fn [root]
-      (fs/create-dirs (fs/path root "p"))
-      (spit (str (fs/path root "p" "wrapped.md"))
-            "---\ntitle: Wrapped\nstate: approved\nkind: transition\nneeds:\n  [a, b]  # comment\n  # indented comment\n---\n")
-      (write-node root "p" "a" {:state "implemented"})
-      (write-node root "p" "b" {:state "implemented"})
-      (is (= [0 "" ""] (run-cmd root "check")))
-      (is (= ["wrapped"] (str/split-lines (str/trim (second (run-cmd root "ready"))))))))
-  (with-temp-plan
-    (fn [root]
-      (fs/create-dirs (fs/path root "p"))
-      (spit (str (fs/path root "p" "x.md"))
-            "---\ntitle: X\nstate: implemented\nimplemented-by: wave 7: 9 pull requests\nkind: transition\n---\n")
-      (let [[code _ err] (run-cmd root "check")]
-        (is (= 1 code))
-        (is (str/includes? err "p/x.md: frontmatter isn't YAML: line 4, column 23")))))
-  (with-temp-plan
-    (fn [root]
-      (fs/create-dirs (fs/path root "p"))
-      (spit (str (fs/path root "p" "x.md")) "---\n- title\n- state\n---\n")
-      (is (str/includes? (nth (run-cmd root "check") 2) "p/x.md: frontmatter isn't `key: value` pairs")))))
-
-(deftest space-separated-and-indexed-filenames-derive-kebab-ids
-  (is (= "format-and-cli" (plans/derive-id "01 Format and CLI")))
-  (is (= "format-and-cli" (plans/derive-id "Format and CLI")))
-  (is (= "01-leading-digits-kebab" (plans/derive-id "01-leading-digits-kebab")))
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "01 Format and CLI" {:state "approved"})
-      (write-node root "p" "02 Tests and packaging" {:state "approved" :needs ["format-and-cli"]})
-      (is (= [0 "" ""] (run-cmd root "check")))
-      (is (= ["format-and-cli"] (str/split-lines (str/trim (second (run-cmd root "ready")))))))))
-
-(deftest explicit-frontmatter-id-overrides-filename-stem
-  (with-temp-plan
-    (fn [root]
-      (write-node root "p" "01 Readable name" {:id "custom-stable-id" :state "approved"})
-      (write-node root "p" "02 Dependent" {:state "approved" :needs ["custom-stable-id"]})
-      (is (= [0 "" ""] (run-cmd root "check")))
-      (is (= ["custom-stable-id"] (str/split-lines (str/trim (second (run-cmd root "ready")))))))))
-
-(deftest nested-directories-and-authored-readmes-ignored
-  (with-temp-plan
-    (fn [root]
-      (write-node root "big-plan/01 Desired state" "Big goal" {:kind "desired-state" :state "proposed"})
-      (write-node root "big-plan/02 Transitions/01 Phase one/01 Deep group/01 Deeper"
-                  "01 Leaf task" {:state "approved" :part-of "big-goal"})
-      (write-node root "big-plan/02 Transitions/02 Phase two"
-                  "01 Follow up" {:state "approved" :part-of "big-goal" :needs ["leaf-task"]})
-      (spit (str (fs/path root "readme.md")) "# Plans\n")
-      (spit (str (fs/path root "big-plan" "readme.md")) "# Big plan\n")
-      (spit (str (fs/path root "big-plan" "02 Transitions" "01 Phase one" "readme.md")) "# Phase one\n")
-      (is (= [0 "" ""] (run-cmd root "check"))))))
-
-(deftest topological-order-overrides-raw-alphabetical-order-in-status
-  (with-temp-plan
-    (fn [root]
-      (write-node root "order/group" "Alpha" {:state "approved" :needs ["zeta"]})
-      (write-node root "order/group" "Zeta" {:state "approved"})
-      (let [[code out _] (run-cmd root "status" ["order"])]
-        (is (= 0 code))
-        (is (< (str/index-of out "`zeta`") (str/index-of out "`alpha`")))))))
-
-(deftest status-command-and-single-plan-check
-  (with-temp-plan
-    (fn [root]
-      (write-node root "overhaul/01 Desired state" "Big goal" {:kind "desired-state" :state "proposed"})
-      (write-node root "overhaul/02 Transitions/01 Leaf repos" "01 First" {:state "implemented" :part-of "big-goal"})
-      (write-node root "overhaul/02 Transitions/01 Leaf repos" "02 Second" {:state "approved" :part-of "big-goal" :needs ["first"]})
-      (write-node root "overhaul/02 Transitions/02 Downstream" "01 Third" {:state "approved" :part-of "big-goal" :needs ["second"]})
+      (write-node root "overhaul/01 Leaf repos" "01 First" {:state "implemented"})
+      (write-node root "overhaul/01 Leaf repos" "02 Second" {:state "approved" :needs ["first"]})
+      (write-node root "overhaul/02 Downstream" "01 Third" {:state "approved" :needs ["second"]})
+      (write-node root "overhaul" "Big goal" {:state "proposed" :needs ["first" "second" "third"]}
+                  {:sections ["Desired state"]})
       ;; Another broken plan doesn't block checking `overhaul` directly.
-      (write-node root "broken" "bad" {:kind "end-state" :state "proposed"})
+      (write-node root "broken" "bad" {:state "bogus"})
       (is (= [0 "" ""] (run-cmd root "check" ["overhaul"])))
       (is (= 1 (first (run-cmd root "check"))))
       (let [[code out err] (run-cmd root "status" ["overhaul"])]
         (is (= 0 code))
         (is (= "" err))
+        (is (str/starts-with? out "Total: 4 | open: 3 (ready: 1, blocked: 1, in-progress: 0, proposed: 1) | implemented: 1 | dropped: 0"))
         (is (str/includes? out "overhaul/ (🟡 1/4 done)"))
         (is (str/includes? out "01 Leaf repos/ (🟡 1/2 done)"))
-        (is (str/includes? out "✅ 01 first `first` [implemented]"))
-        (is (str/includes? out "🟢 02 second `second` [ready]"))
-        (is (str/includes? out "⏳ 01 third `third` [blocked on second]")))
+        (is (str/includes? out "✅ First `first` [implemented]"))
+        (is (str/includes? out "🟢 Second `second` [ready]"))
+        (is (str/includes? out "⏳ Third `third` [blocked on second]"))
+        (is (str/includes? out "🎯 Big goal `big-goal` [goal, proposed, needs second, third]")))
       (let [[code out _] (run-cmd root "status" ["overhaul" "--open"])]
         (is (= 0 code))
         (is (not (str/includes? out "`first`")))
         (is (str/includes? out "`second`"))))))
 
-(deftest archived-plan-under-archive-checks-clean
+(deftest graph-exports-quoted-mermaid-and-dot-with-subgraphs
   (with-temp-plan
     (fn [root]
-      (write-node root "archive/old-plan" "01 Done" {:state "implemented"})
-      (is (= [0 "" ""] (run-cmd root "check"))))))
+      (write-node root "demo/01 Core" "01 Base" {:state "implemented"}
+                  {:title "Base (v1)"})
+      (write-node root "demo/02 Next" "01 Follow" {:state "approved" :needs ["base"]}
+                  {:title "Follow \"up\""})
+      (let [[code out err] (run-cmd root "graph" ["demo"])]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/starts-with? out "flowchart TD\n"))
+        (is (str/includes? out "subgraph sg_demo_01_core[\"01 Core\"]"))
+        (is (str/includes? out "n_demo_base[\"Base (v1)\"]"))
+        (is (str/includes? out "n_demo_follow[\"Follow 'up'\"]"))
+        (is (str/includes? out "n_demo_base --> n_demo_follow")))
+      (let [[code out err] (run-cmd root "graph" ["demo" "--format" "dot"])]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/starts-with? out "digraph plans {\n"))
+        (is (str/includes? out "subgraph cluster_demo_01_core {"))
+        (is (str/includes? out "\"demo/base\" -> \"demo/follow\";"))))))
 
 (deftest directories-first-guard-flags-mixed-indexed-files-and-dirs
   (with-temp-plan
     (fn [root]
-      (write-node root "mixed" "00 Desired state" {:kind "desired-state" :state "proposed"})
-      (write-node root "mixed/01 Transitions" "01 Step" {:state "proposed" :part-of "desired-state"})
+      (write-node root "mixed" "00 Overview" {:state "proposed"} {:sections ["Desired state"]})
+      (write-node root "mixed/01 Work" "01 Step" {:state "proposed"})
       (let [[code _ err] (run-cmd root "check")]
         (is (= 1 code))
-        (is (str/includes? err "mixed/00 Desired state.md: numbered file `00 Desired state.md` sits beside numbered sibling directory `01 Transitions/`")))))
+        (is (str/includes? err "mixed/00 Overview.md: numbered file `00 Overview.md` sits beside numbered sibling directory `01 Work/`")))))
   (with-temp-plan
     (fn [root]
-      (write-node root "mixed-after/01 Desired state" "Goal" {:kind "desired-state" :state "proposed"})
-      (write-node root "mixed-after" "02 Stray step" {:state "proposed" :part-of "goal"})
-      (let [[code _ err] (run-cmd root "check")]
-        (is (= 1 code))
-        (is (str/includes? err "mixed-after/02 Stray step.md: numbered file `02 Stray step.md` sits beside numbered sibling directory `01 Desired state/`")))))
-  (with-temp-plan
-    (fn [root]
-      (write-node root "ok" "Notes" {:kind "desired-state" :state "proposed"})
-      (write-node root "ok/01 Transitions" "01 Step" {:state "proposed" :part-of "notes"})
+      (write-node root "ok" "Overview" {:state "proposed"} {:sections ["Desired state"]})
+      (write-node root "ok/01 Work" "01 Step" {:state "proposed"})
       (is (= [0 "" ""] (run-cmd root "check"))))))
 
+(deftest stray-nodes-and-yaml-errors-reported
+  (with-temp-plan
+    (fn [root]
+      (spit (str (fs/path root "stray.md")) "---\nstate: proposed\n---\n\n# Stray\n\n## Desired state\n")
+      (is (str/includes? (nth (run-cmd root "check") 2) "stray.md: a node goes in a plan folder"))))
+  (with-temp-plan
+    (fn [root]
+      (fs/create-dirs (fs/path root "p"))
+      (spit (str (fs/path root "p" "x.md")) "---\n- state\n---\n")
+      (is (str/includes? (nth (run-cmd root "check") 2) "p/x.md: frontmatter isn't `key: value` pairs")))))
+
+(deftest space-separated-and-explicit-id-override
+  (is (= "format-and-cli" (plans/derive-id "01 Format and CLI")))
+  (is (= "format-and-cli" (plans/derive-id "Format and CLI")))
+  (with-temp-plan
+    (fn [root]
+      (write-node root "p" "01 Readable name" {:id "custom-stable-id" :state "approved"})
+      (write-node root "p" "02 Dependent" {:state "approved" :needs ["custom-stable-id"]})
+      (is (= [0 "" ""] (run-cmd root "check")))
+      (let [[code out _] (run-cmd root "ready" ["p"])]
+        (is (= 0 code))
+        (is (str/includes? out "custom-stable-id"))))))
+
 (deftest cli-arg-parsing-defaults-and-errors
-  (is (= {:command "check" :plan-filter nil :open-only? false :plans "plans"}
+  (is (= {:command "check" :plan-filter nil :open-only? false :stale? false :json? false :format "mermaid" :plans "plans"}
          (plans/parse-args ["check"])))
-  (is (= {:command "status" :plan-filter "my-plan" :open-only? true :plans "custom/plans"}
-         (plans/parse-args ["status" "my-plan" "--open" "--plans" "custom/plans"])))
+  (is (= {:command "status" :plan-filter "my-plan" :open-only? true :stale? true :json? true :format "mermaid" :plans "custom/plans"}
+         (plans/parse-args ["status" "my-plan" "--open" "--stale" "--json" "--plans" "custom/plans"])))
+  (is (= {:command "graph" :plan-filter "my-plan" :open-only? false :stale? false :json? false :format "dot" :plans "plans"}
+         (plans/parse-args ["graph" "my-plan" "--format" "dot"])))
   (is (:help (plans/parse-args ["--help"])))
   (is (:error (plans/parse-args ["unknown"])))
   (is (:error (plans/parse-args ["check" "--open"])))
+  (is (:error (plans/parse-args ["ready" "--stale"])))
+  (is (:error (plans/parse-args ["graph" "--json"])))
+  (is (:error (plans/parse-args ["graph" "--format" "svg"])))
   (is (:error (plans/parse-args ["check" "--bogus"]))))

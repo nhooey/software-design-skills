@@ -9,26 +9,28 @@
 (def hook-script
   (str (fs/canonicalize "../scripts/plans-check-hook.sh")))
 
-(def missing-finding "p/a.md: `part-of` names `gone`, which has no node")
-(def other-finding "p/b.md: `kind`: missing required key")
+(def missing-finding {:where "p/a.md" :code "missing-link" :message "`needs` names `gone`, which has no node"})
+(def other-finding {:where "p/b.md" :code "schema" :message "`state`: missing required key"})
 
 (deftest choice-logic
-  (is (= [[missing-finding] []]
+  (is (= [["p/a.md: `needs` names `gone`, which has no node"] []]
          (hook/choose [missing-finding other-finding] "p/a.md" #{})))
-  (let [later "p/c.md: `title`: missing required key"]
-    (is (= [[] [later]]
-           (hook/choose [other-finding later] "p/a.md" #{other-finding}))))
-  (let [cycle "`needs` cycle: a → b → a"]
+  (let [later {:where "p/c.md" :code "missing-title" :message "missing `# Title` heading"}]
+    (is (= [[] ["p/c.md: missing `# Title` heading"]]
+           (hook/choose [other-finding later] "p/a.md" #{(hook/format-finding other-finding)}))))
+  (let [cycle {:code "cycle" :nodes ["gating/a" "gating/b"] :message "`needs` cycle: a → b → a"}]
     (is (true? (hook/names-file cycle "gating/b.md")))
-    (is (false? (hook/names-file cycle "p/c.md")))
-    (is (false? (hook/names-file "p/ab.md: `kind`: missing required key" "p/a.md"))))
-  (is (= #{other-finding}
-         (hook/remembered [other-finding] #{missing-finding other-finding} [])))
+    (is (false? (hook/names-file cycle "p/b.md")))
+    (is (false? (hook/names-file {:where "p/ab.md" :message "bad"} "p/a.md"))))
+  (is (= #{(hook/format-finding other-finding)}
+         (hook/remembered [other-finding]
+                          #{(hook/format-finding missing-finding) (hook/format-finding other-finding)}
+                          [])))
   (is (= "custom-id"
-         (hook/extract-explicit-id "---\nid: custom-id\ntitle: T\n---\n")))
+         (hook/extract-explicit-id "---\nid: custom-id\nstate: proposed\n---\n")))
   (is (true? (hook/readme-file? "readme.md")))
   (is (true? (hook/readme-file? "some-plan/README.md")))
-  (is (true? (hook/readme-file? "some-plan/02 Transitions/ReadMe.MD")))
+  (is (true? (hook/readme-file? "some-plan/01 Domain/ReadMe.MD")))
   (is (false? (hook/readme-file? "some-plan/01 Goal.md"))))
 
 (defn- with-e2e [f]
@@ -45,13 +47,13 @@
         (fs/delete-tree tmp)))))
 
 (defn- write-raw-node [plans-dir rel meta-map]
-  (let [full-meta (merge {"title" "T" "state" "approved" "kind" "transition"} meta-map)
+  (let [full-meta (merge {"state" "approved"} meta-map)
         path (fs/path plans-dir rel)]
     (fs/create-dirs (fs/parent path))
     (spit (str path)
           (str "---\n"
                (apply str (for [[k v] full-meta] (str k ": " v "\n")))
-               "---\n\n# T\n"))
+               "---\n\n# Node\n\n## Desired state\n\nInvariant.\n"))
     path))
 
 (defn- run-hook [{:keys [home data project]} path & {:keys [session tool path-env]
@@ -84,15 +86,15 @@
 (deftest end-to-end-hook
   (with-e2e
     (fn [{:keys [plans] :as env}]
-      (let [path (write-raw-node plans "p/child.md" {"part-of" "nowhere"})
+      (let [path (write-raw-node plans "p/child.md" {"needs" "[nowhere]"})
             text (hook-context (run-hook env path :tool "Edit"))]
-        (is (str/includes? text "p/child.md: `part-of` names `nowhere`, which has no node"))
+        (is (str/includes? text "p/child.md: `needs` names `nowhere`, which has no node"))
         (is (str/includes? text "plans/p/child.md"))
         (is (str/includes? text "software-design-declarative-plan-graph")))))
   (with-e2e
     (fn [{:keys [plans] :as env}]
-      (write-raw-node plans "p/01 Desired state/parent.md" {"kind" "desired-state"})
-      (let [path (write-raw-node plans "p/02 Transitions/child.md" {"part-of" "parent"})]
+      (write-raw-node plans "p/01 Core/parent.md" {"state" "implemented"})
+      (let [path (write-raw-node plans "p/01 Core/child.md" {"needs" "[parent]"})]
         (is (= "" (run-hook env path))))))
   (with-e2e
     (fn [{:keys [tmp project plans] :as env}]
@@ -101,7 +103,7 @@
         (fs/create-dirs stub)
         (spit (str (fs/path stub "bb")) (str "#!/bin/sh\ntouch " marker "\n"))
         (fs/set-posix-file-permissions (fs/path stub "bb") "rwxr-xr-x")
-        (write-raw-node plans "p/child.md" {"part-of" "nowhere"})
+        (write-raw-node plans "p/child.md" {"needs" "[nowhere]"})
         (doseq [outside [(fs/path project "docs" "notes.md")
                          (fs/path project "plans.clj")]]
           (is (= "" (run-hook env outside :path-env (str stub)))))
@@ -109,18 +111,18 @@
         (doseq [readme [(fs/path plans "readme.md")
                         (fs/path plans "README.md")
                         (fs/path plans "some-plan" "readme.md")
-                        (fs/path plans "some-plan" "02 Transitions" "readme.md")]]
+                        (fs/path plans "some-plan" "01 Domain" "readme.md")]]
           (is (= "" (run-hook env readme))))
         (is (not= "" (run-hook env (fs/path plans "p" "child.md")))))))
   (with-e2e
     (fn [{:keys [plans] :as env}]
       (write-raw-node plans "p/broken.md" {"needs" "[gone]"})
-      (write-raw-node plans "p/parent.md" {"kind" "desired-state"})
-      (let [first-node (write-raw-node plans "p/first.md" {"part-of" "parent"})]
+      (write-raw-node plans "p/parent.md" {"state" "implemented"})
+      (let [first-node (write-raw-node plans "p/first.md" {"needs" "[parent]"})]
         (is (str/includes? (hook-context (run-hook env first-node)) "p/broken.md: `needs` names `gone`"))
         (is (= "" (run-hook env first-node)))
-        (is (= "" (run-hook env (write-raw-node plans "p/second.md" {"part-of" "parent"}))))
-        (let [own (hook-context (run-hook env (write-raw-node plans "p/third.md" {"part-of" "missing"})))]
+        (is (= "" (run-hook env (write-raw-node plans "p/second.md" {"needs" "[parent]"}))))
+        (let [own (hook-context (run-hook env (write-raw-node plans "p/third.md" {"needs" "[missing]"})))]
           (is (not (str/includes? own "broken.md"))))
         (is (str/includes? (hook-context (run-hook env first-node :session "s2")) "broken.md")))))
   (with-e2e
