@@ -16,6 +16,7 @@ Each skill is a self-contained directory under [`skills/`](skills/) with a
 
 | Skill                                                                                                                | What it does                                                                                                                                                                                                                                  |
 | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`code-hygiene-line-breaks-for-reading`](skills/code-hygiene-line-breaks-for-reading/SKILL.md)                       | Break lines in code and config for the reader, never to save lines, with exceptions for short plain-name lists, aligned groups and fixed-arity tuples, one-element-per-line config lists and formatter guidance.                              |
 | [`code-hygiene-no-inline-files`](skills/code-hygiene-no-inline-files/SKILL.md)                                       | Keep a script, document or program that is a file in its own right in a file with its proper extension, included from the code that uses it, never inlined as a string.                                                                       |
 | [`config-hygiene-shipped-defaults`](skills/config-hygiene-shipped-defaults/SKILL.md)                                 | One complete, commented defaults file shipped with the application, and sparse user config merged over it, with layers, merge rules, validation, provenance and per-format trade-offs.                                                        |
 | [`design-hygiene-find-implicit-models`](skills/design-hygiene-find-implicit-models/SKILL.md)                         | Find the lifecycles, sources of truth, message protocols, bounds and supervisors a codebase runs without naming them, write each down with evidence, and make one explicit only where that deletes branches, flags or illegal states.         |
@@ -39,6 +40,7 @@ nix run github:nhooey/software-design-skills#install
 Package outputs:
 
 - `agent-skills-nhooey-software-design-all` — the aggregate of every skill (also `default`)
+- `agent-skill-nhooey-code-hygiene-line-breaks-for-reading`
 - `agent-skill-nhooey-code-hygiene-no-inline-files`
 - `agent-skill-nhooey-config-hygiene-shipped-defaults`
 - `agent-skill-nhooey-design-hygiene-find-implicit-models`
