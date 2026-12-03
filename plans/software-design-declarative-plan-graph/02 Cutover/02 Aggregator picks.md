@@ -1,5 +1,5 @@
 ---
-state: proposed
+state: implemented
 needs: [tests-and-packaging, retire-predecessor]
 touches:
   - agent-skills-nixpkgs/combinations/
