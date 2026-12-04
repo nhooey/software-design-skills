@@ -124,10 +124,8 @@ In any language:
 
 !`cat "$(dirname "${CLAUDE_SKILL_DIR}")/design-hygiene-language-choice.preferences.md" "${CLAUDE_PROJECT_DIR}/.agents/skills/design-hygiene-language-choice.preferences.md" 2>/dev/null || true`
 
-If your agent doesn't run the line above, read these files yourself if they
-exist: `design-hygiene-language-choice.preferences.md` next to this skill's folder, then
-`.agents/skills/design-hygiene-language-choice.preferences.md` in the project. A project's
-file overrides the user's, and the user's overrides this skill's defaults.
+If your agent doesn't run the line above, read these files yourself if they exist: `design-hygiene-language-choice.preferences.md` next to this skill's folder, then `.agents/skills/design-hygiene-language-choice.preferences.md` in the project.
+A project's file overrides the user's, and the user's overrides this skill's defaults.
 
 The keys this skill reads, with its own defaults:
 
@@ -135,18 +133,14 @@ The keys this skill reads, with its own defaults:
 - Languages by role: none
 ```
 
-`Languages by role` names roles from "Suggestions by role", each with
-its languages first to last, such as `Scripts and glue: Babashka, OCaml;
-Long-running services: Elixir`. Each named role's languages replace the
-skill's suggestions for it; roles it doesn't name keep them. A project's
-entry for a role replaces the user's for that role.
+`Languages by role` names roles from "Suggestions by role", each with its languages first to last, such as `Scripts and glue: Babashka, OCaml; Long-running services: Elixir`.
+Each named role's languages replace the skill's suggestions for it; roles it doesn't name keep them.
+A project's entry for a role replaces the user's for that role.
 
 ## Related skills
 
-When one of these applies and it's in your skill listing, load it
-without asking. If it isn't in your listing, tell the user which skill is
-missing and ask whether to install it from the same collection this skill
-came from; don't apply it from memory.
+When one of these applies and it's in your skill listing, load it without asking.
+If it isn't in your listing, tell the user which skill is missing and ask whether to install it from the same collection this skill came from; don't apply it from memory.
 
 - `design-hygiene-ideal-then-compromise`: the recorded compromise taken in place of writing a missing library.
 - `design-hygiene-parsers-over-regular-expressions`: the parser to read each format with, per language.

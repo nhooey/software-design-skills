@@ -1,16 +1,12 @@
 # software-design-skills
 
-Agent skills for how software is designed, in any language, packaged as a
-Nix flake.
+Agent skills for how software is designed, in any language, packaged as a Nix flake.
 
-Each skill names one design rule an application should follow, when it
-applies, and how to check that it holds. They cover what the software does
-for its users, such as how it reads its configuration, rather than how a
-coding agent works, which `coding-agent-skills` covers.
+Each skill names one design rule an application should follow, when it applies, and how to check that it holds.
+They cover what the software does for its users, such as how it reads its configuration, rather than how a coding agent works, which `coding-agent-skills` covers.
 
-Each skill is a self-contained directory under [`skills/`](skills/) with a
-`SKILL.md` that an agent loads on demand. Skills are built by
-[`agent-skills-nix`](https://github.com/nhooey/agent-skills-nix).
+Each skill is a self-contained directory under [`skills/`](skills/) with a `SKILL.md` that an agent loads on demand.
+Skills are built by [`agent-skills-nix`](https://github.com/nhooey/agent-skills-nix).
 
 ## Skills
 
@@ -57,14 +53,11 @@ Package outputs:
 
 ## Development
 
-Enter the dev shell with `nix develop`; `menu` lists its commands, each
-with a one-line help:
+Enter the dev shell with `nix develop`; `menu` lists its commands, each with a one-line help:
 
 - `check`: `nix flake check`, the treefmt check and the bats suite.
-- `fmt`: nixfmt over `*.nix`, prettier over `*.md` and `*.yaml`, shfmt
-  and shellcheck over `*.sh`.
+- `fmt`: nixfmt over `*.nix`, prettier over `*.md` and `*.yaml`, shfmt and shellcheck over `*.sh`.
 - `design-skills test`: the bats suite under `tests/` alone.
 - `design-skills list`: the skills under `skills/`.
 - `design-skills update-locks [SKILL...]`: each skill's own `flake.lock`.
-- `update-flake`, `update-skills-devshell`: the root and dev-shell skill
-  locks.
+- `update-flake`, `update-skills-devshell`: the root and dev-shell skill locks.

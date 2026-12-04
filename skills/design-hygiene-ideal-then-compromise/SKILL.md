@@ -7,11 +7,8 @@ description: Design the ideal solution first, with no regard for the status quo,
 
 _Design the ideal with no regard for what exists today. Then let the user choose each compromise that gets to the finish line sooner, and record every one taken so it can be made ideal later._
 
-A design that starts from the status quo inherits its limits without
-noticing them, and a shortcut taken quietly is never paid back because
-nobody knows it was taken. Designing the ideal first makes every gap
-between it and what ships visible, and recording each gap makes it work
-someone can pick up.
+A design that starts from the status quo inherits its limits without noticing them, and a shortcut taken quietly is never paid back because nobody knows it was taken.
+Designing the ideal first makes every gap between it and what ships visible, and recording each gap makes it work someone can pick up.
 
 ## When to apply
 
@@ -22,8 +19,7 @@ someone can pick up.
 
 ## 1. Design the ideal
 
-Ask what the design would be if it were built from nothing today, with
-what is known now:
+Ask what the design would be if it were built from nothing today, with what is known now:
 
 - **Ignore the status quo:** the current code and its interfaces, the tools already installed, the libraries the language lacks, the time it would take. They come back in step 2, as compromises, never as constraints here.
 - **Ignore what most projects do:** the common way is the status quo at a larger scale, not the ideal. An agent leans towards it because it fills the agent's training data, which says how often something is done, not how good it is.
@@ -32,8 +28,8 @@ what is known now:
 
 ## 2. Find the compromises
 
-Lay the ideal beside the fastest path that would ship, and list each
-place they part. For each compromise, name:
+Lay the ideal beside the fastest path that would ship, and list each place they part.
+For each compromise, name:
 
 - **The ideal** it falls short of, in the ideal's own words.
 - **What would be done instead**, concretely: the tool shelled out to, the subset handled, the interface kept.
@@ -44,12 +40,8 @@ place they part. For each compromise, name:
 ## 3. Put each compromise to the user
 
 A compromise is the user's choice, never one the agent settles quietly.
-Ask about each one on its own, through the agent's structured-question
-tool as `coding-agent-questions-as-first-class-prompts` describes, and
-in a final response as a Decide item in the format of
-`coding-agent-kanban-turn-responses`: capital-letter options,
-recommended first, each with a ➕ and a ➖ line. One option is always the
-quick thing now with the ideal recorded:
+Ask about each one on its own, through the agent's structured-question tool as `coding-agent-questions-as-first-class-prompts` describes, and in a final response as a Decide item in the format of `coding-agent-kanban-turn-responses`: capital-letter options, recommended first, each with a ➕ and a ➖ line.
+One option is always the quick thing now with the ideal recorded:
 
 ```text
 1. **Read TOML in the release tool with a TOML library, or with a stopgap**
@@ -62,15 +54,12 @@ quick thing now with the ideal recorded:
       ➖ a day or more before the release tool ships.
 ```
 
-The recommendation is a judgement for the case at hand: the quick option
-leads only when the compromise stays ephemeral. Choosing the ideal means
-doing it, with no node to record.
+The recommendation is a judgement for the case at hand: the quick option leads only when the compromise stays ephemeral.
+Choosing the ideal means doing it, with no node to record.
 
 ## 4. Record every compromise taken
 
-Each compromise the user takes becomes a node in the repository's plan
-graph, `agents/plans/`, as `coding-agent-plans-as-graph` lays out,
-creating the graph if the repository has none:
+Each compromise the user takes becomes a node in the repository's plan graph, `agents/plans/`, as `coding-agent-plans-as-graph` lays out, creating the graph if the repository has none:
 
 - **Id and title name the ideal work,** such as `write-babashka-toml-library`, "Write a Babashka TOML library", so the overview reads as what is left to do.
 - **`state: proposed`:** the user approves it later, as for any node.
@@ -108,32 +97,24 @@ release tool's runtime inputs, and no comment names this node.
 
 ## The pointer in the code
 
-At the stopgap, a comment holds only a pointer to the node, by id, which
-survives the node's move from `open/` to `closed/`:
+At the stopgap, a comment holds only a pointer to the node, by id, which survives the node's move from `open/` to `closed/`:
 
 ```clojure
 ;; Compromise: plan node write-babashka-toml-library
 (defn read-config [path] ...)
 ```
 
-Everything else, the reason, the ideal, a "temporary until", a date,
-lives in the node, as `git-hygiene-no-history-in-tracked-files`
-requires of every tracked file. Searching for the id finds every site
-the node covers.
+Everything else, the reason, the ideal, a "temporary until", a date, lives in the node, as `git-hygiene-no-history-in-tracked-files` requires of every tracked file.
+Searching for the id finds every site the node covers.
 
 ## Closing a compromise
 
-When the ideal lands, delete the stopgap and every comment naming the
-node in the same change, and close the node as `implemented`, as
-`coding-agent-plans-as-graph` describes. A compromise later judged
-permanent is closed as `rejected` by the user, and its pointer comments
-go with it, since the code then is the design.
+When the ideal lands, delete the stopgap and every comment naming the node in the same change, and close the node as `implemented`, as `coding-agent-plans-as-graph` describes.
+A compromise later judged permanent is closed as `rejected` by the user, and its pointer comments go with it, since the code then is the design.
 
 ## Example: a missing library
 
-The chosen language, picked by `design-hygiene-language-choice`, has no
-library for something the program needs, such as reading a file format
-or calling an API.
+The chosen language, picked by `design-hygiene-language-choice`, has no library for something the program needs, such as reading a file format or calling an API.
 
 - **The ideal:** write the library, in its own repository or package, and use it like any other dependency. It improves the language for everyone who uses it after.
 - **The compromises to offer:** a stopgap that calls a command-line tool, or a narrow hand-written parser for the one subset the program reads, behind the interface the library will later fill. Each taken is recorded as a node named for the library, "Write library X".
@@ -141,10 +122,8 @@ or calling an API.
 
 ## Related skills
 
-When one of these applies and it's in your skill listing, load it
-without asking. If it isn't in your listing, tell the user which skill is
-missing and ask whether to install it from the same collection this skill
-came from; don't apply it from memory.
+When one of these applies and it's in your skill listing, load it without asking.
+If it isn't in your listing, tell the user which skill is missing and ask whether to install it from the same collection this skill came from; don't apply it from memory.
 
 - `coding-agent-kanban-turn-responses`: the Decide item each compromise is put to the user as.
 - `coding-agent-plans-as-graph`: the end-state node of the ideal, and the proposed node each compromise taken becomes.
