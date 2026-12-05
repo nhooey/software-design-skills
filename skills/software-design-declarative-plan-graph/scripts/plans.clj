@@ -36,6 +36,9 @@
 (def all-states (into open-states closed-states))
 (def link-keys ["needs" "superseded-by"])
 (def recognized-sections #{"observed state" "desired state" "transition"})
+(def reserved-data-dirs #{"_data" "data"})
+(def overview-stems #{"_0-overview" "goal"})
+(def decisions-file-re #"^_.*-decisions\.md$")
 (def id-re #"^[a-z0-9][a-z0-9-]*$")
 (def sha-re #"^[0-9a-fA-F]{7,40}$")
 (def index-prefix-re #"^(\d+)\s+(.*)$")
@@ -131,6 +134,42 @@
                rest-name
                stem)]
     (-> base str/trim (str/replace #"\s+" "-") str/lower-case)))
+
+(defn readme-file?
+  "Return true when `path` is a `README.md`/`readme.md` file (case-insensitive)."
+  [path]
+  (= "readme.md" (str/lower-case (fs/file-name path))))
+
+(defn decisions-file?
+  "Return true when `path` is a `_*-decisions.md` rationale file (case-insensitive)."
+  [path]
+  (boolean (re-matches decisions-file-re (str/lower-case (fs/file-name path)))))
+
+(defn data-path?
+  "Return true when `relpath` (relative to the plans root) has a `_data` or `data` directory segment inside a plan."
+  [relpath]
+  (let [parts (str/split (str/replace (str relpath) "\\" "/") #"/")]
+    (when (> (count parts) 2)
+      (boolean (some reserved-data-dirs (subvec parts 1 (dec (count parts))))))))
+
+(defn overview-stem?
+  "Return true when `stem` is a fractal overview/goal filename stem (`_0-overview` or `goal`, case-insensitive)."
+  [stem]
+  (contains? overview-stems (str/lower-case stem)))
+
+(defn derive-node-slug
+  "Derive a node slug from `relpath` (relative to the plans root) and `stem`.
+  Overview/goal files (`_0-overview` or `goal`) derive `goal` at the plan root and `<dir-slugs>-goal` in subdirectories."
+  [relpath stem]
+  (if (overview-stem? stem)
+    (let [parts (str/split (str/replace (str relpath) "\\" "/") #"/")
+          parent-dirs (if (> (count parts) 2)
+                        (subvec parts 1 (dec (count parts)))
+                        [])]
+      (if (empty? parent-dirs)
+        "goal"
+        (str (str/join "-" (map derive-id parent-dirs)) "-goal")))
+    (derive-id stem)))
 
 (defn full-id
   "Combine a plan name and node slug into a canonical plan-scoped ID."
@@ -244,16 +283,26 @@
       (vec (remove str/blank? v))
       [])))
 
+(defn reserved-doc-has-state?
+  "Return true when raw Markdown `text` opens with YAML frontmatter containing a `state` key."
+  [text]
+  (let [[block _ fm-problems] (split-frontmatter text)]
+    (when (and block (empty? fm-problems))
+      (let [[doc yaml-problems] (parse-yaml-block block)]
+        (and (empty? yaml-problems)
+             (map? doc)
+             (contains? doc "state"))))))
+
 (defn build
   "Build `{full-id node}` graph and load-time structured problems from raw file records."
-  [{:keys [files strays]}]
+  [{:keys [files strays reserved-docs]}]
   (let [parsed (mapv (fn [{:keys [plan relpath stem document body problems]}]
                        (let [[meta shape] (decode-frontmatter document)
                              all-probs (into (vec problems) shape)
                              explicit-id (get meta "id")
                              slug (if (non-blank-string? explicit-id)
                                     explicit-id
-                                    (derive-id stem))
+                                    (derive-node-slug relpath stem))
                              nid (full-id plan slug)
                              {:keys [title sections]} (parse-body body)
                              node {:id nid
@@ -262,6 +311,7 @@
                                    :where relpath
                                    :title title
                                    :sections sections
+                                   :pure-goal-file? (overview-stem? stem)
                                    :has-observed? (contains? sections "observed state")
                                    :has-desired? (contains? sections "desired state")
                                    :has-transition? (contains? sections "transition")
@@ -287,9 +337,17 @@
                                          (rest ordered))))))
         file-problems (mapcat second parsed)
         stray-problems (map #(make-problem "error" "stray" "a node goes in a plan folder" {:where % :plan nil})
-                            strays)]
+                            strays)
+        reserved-doc-problems (keep (fn [{:keys [plan relpath text]}]
+                                      (when (reserved-doc-has-state? text)
+                                        (make-problem
+                                         "error"
+                                         "reserved-doc-frontmatter"
+                                         "non-node document cannot declare frontmatter `state:`; move state to a plan node or remove the frontmatter"
+                                         {:where relpath :plan plan})))
+                                    reserved-docs)]
     [(into {} (map (juxt :id identity)) nodes)
-     (vec (concat file-problems duplicates stray-problems))]))
+     (vec (concat file-problems duplicates stray-problems reserved-doc-problems))]))
 
 ;; Checking (Malli schema + body + plan-scoped links + lifecycle + loom cycles + directories-first)
 
@@ -348,7 +406,18 @@
         (not (non-blank-string? (:title node)))
         (conj (make-problem "error" "missing-title" "missing `# Title` heading" ctx))
 
-        (not-any? recognized-sections (:sections node))
+        (and (:pure-goal-file? node) (:has-transition? node))
+        (conj (make-problem "error" "goal-has-transition"
+                            "overview/goal node must not contain `## Transition`"
+                            ctx))
+
+        (and (:pure-goal-file? node) (not (:has-desired? node)))
+        (conj (make-problem "error" "goal-missing-desired"
+                            "overview/goal node must contain `## Desired state`"
+                            ctx))
+
+        (and (not (:pure-goal-file? node))
+             (not-any? recognized-sections (:sections node)))
         (conj (make-problem "error" "missing-section"
                             "must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`"
                             ctx))))))
@@ -1065,11 +1134,8 @@
        (sort-by fs/file-name)
        (map (fn [d] [(fs/file-name d) d]))))
 
-(defn readme-file? [path]
-  (= "readme.md" (str/lower-case (fs/file-name path))))
-
 (defn read-plan
-  "Read all plan nodes under `root` (and stray root markdown files). `plan-filter` is recorded for matching."
+  "Read all plan nodes under `root`, reserved non-node docs, and stray root markdown files. `plan-filter` is recorded for matching."
   ([root] (read-plan root nil))
   ([root plan-filter]
    (let [root-path (fs/path root)
@@ -1077,16 +1143,30 @@
          matched (if plan-filter
                    (filter (fn [[pname _]] (= pname plan-filter)) all-plan-dirs)
                    all-plan-dirs)
-         node-paths (for [[plan-name dir] all-plan-dirs
-                          path (sort (fs/glob dir "**.md"))
-                          :when (not (readme-file? path))]
-                      [plan-name path])
-         files (mapv (fn [[plan path]]
+         plan-entries (for [[plan-name dir] all-plan-dirs
+                            path (sort (fs/glob dir "**.md"))
+                            :let [relpath (rel-posix root-path path)]
+                            :when (not (data-path? relpath))]
+                        [plan-name path relpath])
+         node-paths (remove (fn [[_ path _]] (or (readme-file? path) (decisions-file? path)))
+                            plan-entries)
+         plan-reserved-docs (for [[plan-name path relpath] plan-entries
+                                  :when (or (readme-file? path) (decisions-file? path))]
+                              {:plan plan-name
+                               :relpath relpath
+                               :text (slurp (str path))})
+         root-md-paths (sort (fs/glob root-path "*.md"))
+         root-reserved-docs (for [path root-md-paths
+                                  :when (readme-file? path)]
+                              {:plan nil
+                               :relpath (rel-posix root-path path)
+                               :text (slurp (str path))})
+         files (mapv (fn [[plan path relpath]]
                        (let [text (slurp (str path))
                              [block body fm-problems] (split-frontmatter text)
                              [doc yaml-problems] (if block (parse-yaml-block block) [nil []])]
                          {:plan plan
-                          :relpath (rel-posix root-path path)
+                          :relpath relpath
                           :stem (fs/strip-ext (fs/file-name path))
                           :document doc
                           :body body
@@ -1094,10 +1174,13 @@
                      node-paths)
          strays (if plan-filter
                   []
-                  (vec (for [path (sort (fs/glob root-path "*.md"))
+                  (vec (for [path root-md-paths
                              :when (not (readme-file? path))]
                          (rel-posix root-path path))))]
-     {:files files :strays strays :matched-plans (count matched)})))
+     {:files files
+      :strays strays
+      :reserved-docs (vec (concat root-reserved-docs plan-reserved-docs))
+      :matched-plans (count matched)})))
 
 (defn check-node-staleness
   "Run `git log --oneline <observed-commit>..HEAD -- <touches...>` for a node."

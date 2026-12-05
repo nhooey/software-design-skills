@@ -19,13 +19,36 @@
 (def skill "software-design-declarative-plan-graph")
 (def session-id-re #"^[A-Za-z0-9_-]{1,128}$")
 (def index-prefix-re #"^(\d+)\s+(.*)$")
+(def reserved-data-dirs #{"_data" "data"})
+(def overview-stems #{"_0-overview" "goal"})
+(def decisions-file-re #"^_.*-decisions\.md$")
 
 ;; The pure core
 
 (defn readme-file?
-  "Return true when `path` is a `readme.md` overview file (case-insensitive)."
+  "Return true when `path` is a `README.md`/`readme.md` overview file (case-insensitive)."
   [path]
   (= "readme.md" (str/lower-case (fs/file-name path))))
+
+(defn decisions-file?
+  "Return true when `path` is a `_*-decisions.md` rationale file (case-insensitive)."
+  [path]
+  (boolean (re-matches decisions-file-re (str/lower-case (fs/file-name path)))))
+
+(defn data-path?
+  "Return true when `rest-path` (relative to the plans root) has a `_data` or `data` directory segment inside a plan."
+  [rest-path]
+  (let [parts (str/split (str/replace (str rest-path) "\\" "/") #"/")]
+    (when (> (count parts) 2)
+      (boolean (some reserved-data-dirs (subvec parts 1 (dec (count parts))))))))
+
+(defn non-node-path?
+  "Return true when `rest-path` is an exempted non-node document (`README.md`, `<plan>/**/_*-decisions.md`, or `<plan>/**/_data/**`)."
+  [rest-path]
+  (let [parts (str/split (str/replace (str rest-path) "\\" "/") #"/")]
+    (or (readme-file? rest-path)
+        (data-path? rest-path)
+        (and (> (count parts) 1) (decisions-file? rest-path)))))
 
 (defn derive-id
   "Derive a node slug from a filename stem: strip an optional leading `NN ` index and turn spaces to dashes."
@@ -34,6 +57,24 @@
                rest-name
                stem)]
     (-> base str/trim (str/replace #"\s+" "-") str/lower-case)))
+
+(defn overview-stem?
+  "Return true when `stem` is a fractal overview/goal filename stem (`_0-overview` or `goal`, case-insensitive)."
+  [stem]
+  (contains? overview-stems (str/lower-case stem)))
+
+(defn derive-node-slug
+  "Derive a node slug from `rest-path` (relative to the plans root) and `stem`."
+  [rest-path stem]
+  (if (overview-stem? stem)
+    (let [parts (str/split (str/replace (str rest-path) "\\" "/") #"/")
+          parent-dirs (if (> (count parts) 2)
+                        (subvec parts 1 (dec (count parts)))
+                        [])]
+      (if (empty? parent-dirs)
+        "goal"
+        (str (str/join "-" (map derive-id parent-dirs)) "-goal")))
+    (derive-id stem)))
 
 (defn extract-explicit-id
   "Extract an explicit frontmatter `id` from raw Markdown text, or return nil."
@@ -56,8 +97,9 @@
   "Derive canonical `<plan>/<slug>` ID from `rest-path` and optional explicit `node-id`."
   ([rest-path] (derive-full-id rest-path nil))
   ([rest-path node-id]
-   (let [parts (str/split rest-path #"/")
-         slug (or node-id (derive-id (fs/strip-ext (fs/file-name rest-path))))]
+   (let [parts (str/split (str/replace (str rest-path) "\\" "/") #"/")
+         stem (fs/strip-ext (fs/file-name rest-path))
+         slug (or node-id (derive-node-slug rest-path stem))]
      (if (> (count parts) 1)
        (str (first parts) "/" slug)
        slug))))
@@ -164,7 +206,7 @@
   (if (not= 3 (count argv))
     0
     (let [[root folder rest-path] argv]
-      (if (readme-file? rest-path)
+      (if (non-node-path? rest-path)
         0
         (let [event (try
                       (let [raw (slurp *in*)]

@@ -5,15 +5,61 @@ description: Load when writing, updating, reviewing, or closing a project plan, 
 
 # Declarative plan graph
 
-Store every project plan as version-controlled Markdown nodes under `plans/` (or the configured `Plan root:`) instead of harness-specific plan modes, scratchpads, or artifact stores.
-Delete finished plans in git rather than moving them to an archive folder, because `git log` is the archive.
+Store multi-step project plans as version-controlled Markdown nodes under `plans/` (or the configured `Plan root:`) instead of harness-specific plan modes, scratchpads, or artifact stores.
+Use a declarative plan graph when work spans multiple coordinated transitions, domains, or sessions with explicit dependencies.
+For a single self-contained change or one-off architectural decision, write a commit message, design note, or ADR instead of a plan graph.
 
-## Domain-first layout and inline sections
+## Fractal zoom contract (L0 to L3)
+
+Every plan tree zooms from portfolio boundaries down to individual reconciliation leaves, with each level owning one level of abstraction.
+
+| Level        | Path                                   | Kind          | Owns                                                                                                           |
+| ------------ | -------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| L0 Portfolio | `plans/README.md`                      | Non-node doc  | Active plan index, ownership boundaries between sibling plans, and `plans` CLI commands.                       |
+| L1 Plan      | `plans/<plan>/_0-overview.md`          | Pure goal DAG | Problem statement, Non-Goals and Rabbit Holes, architecture and domain split, `## Desired state`, `### Check`. |
+| L2 Domain    | `plans/<plan>/<domain>/_0-overview.md` | Pure goal DAG | Optional subsystem contract, domain Non-Goals, why it splits into leaves, `## Desired state`, `### Check`.     |
+| Rationale    | `_1-decisions.md` (at L1 or L2)        | Non-node doc  | Optional honest Alternatives Considered and bulky trade-off matrices or ADRs.                                  |
+| Evidence     | `_data/` (at any depth inside a plan)  | Ignored tree  | Optional raw inventories, snapshots, and fixtures exempt from DAG discovery and frontmatter.                   |
+| L3 Leaf      | `plans/<plan>/[<domain>/]<node>.md`    | Action node   | Concrete reconciliation unit with `## Observed state`, `## Desired state`, and `## Transition`.                |
+
+Omit L2 `_0-overview.md` for trivial grouping folders whose leaves are self-explanatory.
+Never repeat volatile counts, node states, leaf inventories, or git SHAs in prose at any level, because `plans status` and `plans ready` compute them from the DAG.
+
+## Reserved filenames and reading order
 
 Organize directories under `plans/<plan>/` by domain or workstream rather than by node role, with one orthogonal concern per file.
 Use short 2–4 word signpost names (with optional zero-padded prefixes such as `01 ...`), and never place a numbered file beside a numbered sibling directory because file viewers sort directories first.
-Add an optional lowercase `readme.md` at the plan root and complex subdirectories to explain grouping and boundaries without repeating filenames, states, or counts.
-Separate current reality, timeless target invariants, and idempotent steps using Markdown headings inside each node (`## Observed state`, `## Desired state`, and `## Transition`), omitting `## Transition` on pure goal nodes.
+The `_0-overview.md`, `_1-decisions.md`, and `_data/` names sort in reading order inside alpha-sorted directories-first trees without colliding with `01 ` numbering.
+
+- `plans/README.md`: portfolio map rendered automatically by GitHub.
+- `_0-overview.md`: pure goal DAG node with `state:` and `needs:`, a `## Desired state` section with `### Check`, and no `## Transition` section.
+- `_1-decisions.md`: optional non-node rationale document at L1 or L2.
+- `_data/`: optional non-node directory at any depth inside a plan for raw supporting data.
+
+Non-node documents (`README.md` and `_1-decisions.md`) must never declare a frontmatter `state:` key; `plans check` flags one as an error so state cannot drift outside the DAG.
+
+## Non-Goals, Rabbit Holes, and Alternatives Considered
+
+State **Non-Goals** explicitly in every L1 and L2 `_0-overview.md`, naming what is out of scope and which sibling plan owns adjacent work.
+Call out **Rabbit Holes** when an open-ended subproblem, edge case, or perfection trap could derail the plan.
+Keep brief one- or two-sentence design choices inline in `_0-overview.md`.
+Put **Alternatives Considered** in `_1-decisions.md` when a choice warrants comparison: list only serious options a competent engineer would propose alongside the concrete constraint that rejects each one.
+
+## Agent reading protocol
+
+Read a plan tree top-down in four deterministic steps before editing code or nodes:
+
+1. Read `plans/README.md` to confirm which plan owns the work and where sibling boundaries sit.
+2. Read `plans/<plan>/_0-overview.md` for the plan architecture, Non-Goals, and top-level acceptance criteria.
+3. Read `plans/<plan>/<domain>/_0-overview.md` (when present) for the subsystem contract and leaf split.
+4. Read the target leaf node for its observed state, desired invariants, and transition steps.
+
+Open `_1-decisions.md` and `_data/` only on demand when a question requires design rationale or raw evidence.
+
+## Inline sections and leaf structure
+
+Separate current reality, timeless target invariants, and idempotent steps using Markdown headings inside each node (`## Observed state`, `## Desired state`, and `## Transition`).
+Pure goal nodes (`_0-overview.md`, plus any optional secondary milestone node) omit `## Transition` and require `## Desired state`.
 
 ```markdown
 ---
@@ -27,11 +73,11 @@ observed-commit: 3961067
 
 ## Observed state
 
-Frontmatter allows legacy role fields and lacks lifecycle checks.
+Frontmatter lacks lifecycle checks and fractal overview validation.
 
 ## Desired state
 
-- `plans check` enforces the closed 6-field schema and lifecycle invariants.
+- `plans check` enforces the closed 6-field schema, pure-goal invariants, and lifecycle rules.
 
 ## Transition
 
@@ -40,8 +86,14 @@ Frontmatter allows legacy role fields and lacks lifecycle checks.
 
 ## Frontmatter and states
 
-Every node opens with a YAML frontmatter block and a `# Title` heading (which supplies the display title), and contains at least one of `## Observed state`, `## Desired state`, or `## Transition`.
-Node IDs are scoped to `<plan>`: derived from the filename stem with any leading `NN ` stripped and spaces turned to dashes (`<slug>` within the same plan, `<plan>/<slug>` across plans).
+Every node opens with a YAML frontmatter block and a `# Title` heading (which supplies the display title).
+Regular nodes must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`; `_0-overview.md` nodes must contain `## Desired state` and must not contain `## Transition`.
+Node IDs are scoped to `<plan>` (`<slug>` within the same plan, `<plan>/<slug>` across plans):
+
+- Standard leaf files derive `<slug>` from the filename stem with any leading `NN ` stripped and spaces turned to dashes.
+- Plan-root `_0-overview.md` derives `goal` (`<plan>/goal`).
+- Domain `_0-overview.md` derives `<dir-slugs>-goal` by slugifying each parent directory inside `<plan>/` (stripping `NN ` prefixes), joining with `-`, and appending `-goal`.
+- An explicit frontmatter `id:` always overrides the derived slug.
 
 | Key               | Role                                                                                   |
 | ----------------- | -------------------------------------------------------------------------------------- |
@@ -63,6 +115,13 @@ Node IDs are scoped to `<plan>`: derived from the filename stem with any leading
 Blocked is derived from unimplemented `needs`, never stored.
 An `implemented` node cannot `need` an open or `dropped` node, and an open node cannot `need` a `dropped` node.
 
+## Spec-first and lifecycle discipline
+
+Write or update the relevant plan nodes before writing implementation code so the spec leads the diff.
+Slice any leaf whose transition is too large to review carefully into smaller, independently verifiable leaves.
+Once a plan or domain is approved, wire its `_0-overview.md` `needs:` list to its child domain overviews or leaf deliverables so the goal closes only when every deliverable is implemented.
+Delete completed plans in git rather than moving them to an archive folder, promoting any lasting architectural rationale into repository docs or ADRs (`git log` is the plan archive).
+
 ## CLI and hook
 
 ```bash
@@ -72,7 +131,7 @@ plans status [plan] [--open] [--stale] [--plans <dir>] [--json]  # totals line +
 plans graph  [plan] [--plans <dir>] [--format mermaid|dot] # export DAG with directory subgraphs
 ```
 
-Run `plans check` after editing a plan tree; `scripts/plans-check-hook.sh` runs `plans check --json` automatically after node edits, ignores `readme.md`, and never blocks edits.
+Run `plans check` after editing a plan tree; `scripts/plans-check-hook.sh` runs `plans check --json` automatically after node edits, skips `README.md`, `_1-decisions.md`, and `_data/`, and never blocks edits.
 
 ## Your preferences
 
