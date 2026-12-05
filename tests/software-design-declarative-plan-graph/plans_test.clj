@@ -362,3 +362,105 @@
   (is (:error (plans/parse-args ["graph" "--json"])))
   (is (:error (plans/parse-args ["graph" "--format" "svg"])))
   (is (:error (plans/parse-args ["check" "--bogus"]))))
+
+(deftest non-node-exemptions-and-reserved-doc-frontmatter-guard
+  (with-temp-plan
+    (fn [root]
+      ;; Portfolio README, plan decisions, and _data / data subtrees need no frontmatter.
+      (spit (str (fs/path root "README.md")) "# Plans\n\nPortfolio overview.\n")
+      (fs/create-dirs (fs/path root "p" "_data" "nested"))
+      (fs/create-dirs (fs/path root "p" "01 Domain" "data"))
+      (spit (str (fs/path root "p" "_1-decisions.md")) "# Decisions\n\nAlternatives considered.\n")
+      (spit (str (fs/path root "p" "01 Domain" "_2-Decisions.md")) "# Domain decisions\n\nTrade-offs.\n")
+      (spit (str (fs/path root "p" "_data" "inventory.md")) "Raw snapshot with no frontmatter.\n")
+      (spit (str (fs/path root "p" "_data" "nested" "fixture.md")) "---\nstate: proposed\n---\n# Fixture\n")
+      (spit (str (fs/path root "p" "01 Domain" "data" "legacy.md")) "Legacy raw data.\n")
+      ;; Frontmatter without `state:` in a reserved doc is allowed.
+      (spit (str (fs/path root "p" "readme.md")) "---\ntitle: Notes\n---\n\n# Notes\n")
+      (write-node root "p/01 Domain" "01 Step" {:state "approved"})
+      (is (= [0 "" ""] (run-cmd root "check")))))
+  (with-temp-plan
+    (fn [root]
+      ;; `state:` in README.md or _1-decisions.md is flagged as reserved-doc-frontmatter.
+      (spit (str (fs/path root "README.md")) "---\nstate: proposed\n---\n\n# Root\n")
+      (fs/create-dirs (fs/path root "p"))
+      (spit (str (fs/path root "p" "_1-decisions.md")) "---\nstate: approved\n---\n\n# Decisions\n")
+      (spit (str (fs/path root "p" "readme.md")) "---\nstate: implemented\n---\n\n# Plan readme\n")
+      (write-node root "p" "01 Step" {:state "approved"})
+      (let [[code out err] (run-cmd root "check" ["--json"])
+            parsed (json/parse-string out true)
+            by-where (into {} (map (juxt :where :code)) (:errors parsed))]
+        (is (= 1 code))
+        (is (= "" err))
+        (is (= "reserved-doc-frontmatter" (get by-where "README.md")))
+        (is (= "reserved-doc-frontmatter" (get by-where "p/_1-decisions.md")))
+        (is (= "reserved-doc-frontmatter" (get by-where "p/readme.md")))))))
+
+(deftest fractal-overview-and-goal-slug-derivation
+  (is (= "goal" (plans/derive-node-slug "p/_0-overview.md" "_0-overview")))
+  (is (= "goal" (plans/derive-node-slug "p/goal.md" "goal")))
+  (is (= "goal" (plans/derive-node-slug "p/Goal.md" "Goal")))
+  (is (= "core-goal" (plans/derive-node-slug "p/core/_0-overview.md" "_0-overview")))
+  (is (= "standalone-plans-cli-goal"
+         (plans/derive-node-slug "p/01 Standalone plans CLI/_0-overview.md" "_0-overview")))
+  (is (= "a-b-goal" (plans/derive-node-slug "p/a/b/_0-overview.md" "_0-overview")))
+  (is (= "core-goal" (plans/derive-node-slug "p/01 Core/goal.md" "goal")))
+  (with-temp-plan
+    (fn [root]
+      ;; Fractal L1 + L2 _0-overview.md nodes alongside numbered sibling dirs pass index-order and wire cleanly.
+      (write-node root "p" "_0-overview"
+                  {:state "approved" :needs ["standalone-plans-cli-goal" "a-b-goal" "custom-domain-goal"]}
+                  {:title "Plan goal" :sections ["Desired state"]})
+      (write-node root "p/01 Standalone plans CLI" "_0-overview"
+                  {:state "approved" :needs ["step-one"]}
+                  {:title "CLI domain goal" :sections ["Desired state"]})
+      (write-node root "p/01 Standalone plans CLI" "01 Step one"
+                  {:state "approved"})
+      (write-node root "p/a/b" "_0-overview"
+                  {:state "approved" :needs ["nested-leaf"]}
+                  {:title "Nested goal" :sections ["Desired state"]})
+      (write-node root "p/a/b" "01 Nested leaf"
+                  {:state "approved"})
+      (write-node root "p/02 Override" "_0-overview"
+                  {:id "custom-domain-goal" :state "implemented"}
+                  {:title "Override goal" :sections ["Desired state"]})
+      (is (= [0 "" ""] (run-cmd root "check")))
+      (let [[graph load-probs] (plans/build (plans/read-plan root))]
+        (is (empty? load-probs))
+        (is (contains? graph "p/goal"))
+        (is (contains? graph "p/standalone-plans-cli-goal"))
+        (is (contains? graph "p/a-b-goal"))
+        (is (contains? graph "p/custom-domain-goal"))))))
+
+(deftest pure-goal-invariants-enforced-on-overview-and-goal-files
+  (with-temp-plan
+    (fn [root]
+      (write-node root "p" "_0-overview"
+                  {:state "approved"}
+                  {:title "Valid overview" :sections ["Observed state" "Desired state"]})
+      (write-node root "p/01 Has transition" "_0-overview"
+                  {:state "approved"}
+                  {:title "Bad overview" :sections ["Desired state" "Transition"]})
+      (write-node root "p/02 Missing desired" "_0-overview"
+                  {:state "approved"}
+                  {:title "Missing desired" :sections ["Observed state"]})
+      (write-node root "p/03 Legacy goal" "goal"
+                  {:state "approved"}
+                  {:title "Bad legacy goal" :sections ["Transition"]})
+      ;; Non-reserved pure goal node without Transition remains valid.
+      (write-node root "p/04 Extra" "milestone"
+                  {:state "approved"}
+                  {:title "Milestone" :sections ["Desired state"]})
+      (let [[code out err] (run-cmd root "check" ["--json"])
+            parsed (json/parse-string out true)
+            codes-by-where (update-vals (group-by :where (:errors parsed)) #(set (map :code %)))]
+        (is (= 1 code))
+        (is (= "" err))
+        (is (nil? (get codes-by-where "p/_0-overview.md")))
+        (is (nil? (get codes-by-where "p/04 Extra/milestone.md")))
+        (is (= #{"goal-has-transition"}
+               (get codes-by-where "p/01 Has transition/_0-overview.md")))
+        (is (= #{"goal-missing-desired"}
+               (get codes-by-where "p/02 Missing desired/_0-overview.md")))
+        (is (= #{"goal-has-transition" "goal-missing-desired"}
+               (get codes-by-where "p/03 Legacy goal/goal.md")))))))

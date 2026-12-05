@@ -9,9 +9,9 @@
 # the project's (under $CLAUDE_PROJECT_DIR) over the user's (under ~).
 #
 # Anything else goes to plans_check_hook.clj beside this script, which skips
-# `readme.md` (case-insensitive) and invokes the Nix-packaged `plans` CLI
-# (`PLANS_BIN` if set, else `plans` on PATH). Does nothing when `bb` or
-# `plans` is unavailable.
+# non-node files (`README.md`, `_*-decisions.md`, `_data/**`, `data/**`) and
+# invokes the Nix-packaged `plans` CLI (`PLANS_BIN` if set, else `plans` on
+# PATH). Does nothing when `bb` or `plans` is unavailable.
 
 set -u
 

@@ -31,7 +31,30 @@
   (is (true? (hook/readme-file? "readme.md")))
   (is (true? (hook/readme-file? "some-plan/README.md")))
   (is (true? (hook/readme-file? "some-plan/01 Domain/ReadMe.MD")))
-  (is (false? (hook/readme-file? "some-plan/01 Goal.md"))))
+  (is (false? (hook/readme-file? "some-plan/01 Goal.md")))
+  (is (true? (hook/decisions-file? "some-plan/_1-decisions.md")))
+  (is (true? (hook/decisions-file? "some-plan/01 Domain/_2-Decisions.md")))
+  (is (false? (hook/decisions-file? "some-plan/decisions.md")))
+  (is (true? (hook/data-path? "some-plan/_data/inventory.md")))
+  (is (true? (hook/data-path? "some-plan/01 Domain/_data/sub/notes.md")))
+  (is (true? (hook/data-path? "some-plan/data/raw.md")))
+  (is (not (hook/data-path? "some-plan/data.md")))
+  (is (not (hook/data-path? "data/node.md")))
+  (is (true? (hook/non-node-path? "README.md")))
+  (is (true? (hook/non-node-path? "some-plan/_1-decisions.md")))
+  (is (true? (hook/non-node-path? "some-plan/_data/snapshot.md")))
+  (is (false? (hook/non-node-path? "some-plan/_0-overview.md")))
+  (is (false? (hook/non-node-path? "_1-decisions.md")))
+  (is (= "p/goal" (hook/derive-full-id "p/_0-overview.md")))
+  (is (= "p/goal" (hook/derive-full-id "p/goal.md")))
+  (is (= "p/standalone-plans-cli-goal" (hook/derive-full-id "p/01 Standalone plans CLI/_0-overview.md")))
+  (is (= "p/a-b-goal" (hook/derive-full-id "p/a/b/_0-overview.md")))
+  (is (= "p/custom-goal" (hook/derive-full-id "p/01 Core/_0-overview.md" "custom-goal")))
+  (let [overview-cycle {:code "cycle"
+                        :nodes ["p/goal" "p/core-goal"]
+                        :message "`needs` cycle: goal → core-goal → goal"}]
+    (is (true? (hook/names-file overview-cycle "p/_0-overview.md")))
+    (is (true? (hook/names-file overview-cycle "p/01 Core/_0-overview.md")))))
 
 (defn- with-e2e [f]
   (let [tmp (fs/canonicalize (fs/create-temp-dir {:prefix "plans-hook-test-"}))
@@ -108,11 +131,15 @@
                          (fs/path project "plans.clj")]]
           (is (= "" (run-hook env outside :path-env (str stub)))))
         (is (not (fs/exists? marker)))
-        (doseq [readme [(fs/path plans "readme.md")
-                        (fs/path plans "README.md")
-                        (fs/path plans "some-plan" "readme.md")
-                        (fs/path plans "some-plan" "01 Domain" "readme.md")]]
-          (is (= "" (run-hook env readme))))
+        (doseq [ignored [(fs/path plans "readme.md")
+                         (fs/path plans "README.md")
+                         (fs/path plans "some-plan" "readme.md")
+                         (fs/path plans "some-plan" "01 Domain" "readme.md")
+                         (fs/path plans "some-plan" "_1-decisions.md")
+                         (fs/path plans "some-plan" "01 Domain" "_2-decisions.md")
+                         (fs/path plans "some-plan" "_data" "raw.md")
+                         (fs/path plans "some-plan" "01 Domain" "data" "legacy.md")]]
+          (is (= "" (run-hook env ignored))))
         (is (not= "" (run-hook env (fs/path plans "p" "child.md")))))))
   (with-e2e
     (fn [{:keys [plans] :as env}]
