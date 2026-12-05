@@ -122,6 +122,8 @@ Slice any leaf whose transition is too large to review carefully into smaller, i
 Once a plan or domain is approved, wire its `_0-overview.md` `needs:` list to its child domain overviews or leaf deliverables so the goal closes only when every deliverable is implemented.
 Delete completed plans in git rather than moving them to an archive folder, promoting any lasting architectural rationale into repository docs or ADRs (`git log` is the plan archive).
 
+- **Shape on the first pass:** Apply `writing-hygiene-information-shape` while drafting overviews and leaves rather than mirroring a prose-heavy reference plan: draw branching domain DAGs as Mermaid `flowchart LR`, put multi-target comparisons and option specs in tables, convert three-plus inline runs into lists, and isolate Rabbit Holes or breaking caveats in `> [!WARNING]` callouts.
+
 ## CLI and hook
 
 ```bash
