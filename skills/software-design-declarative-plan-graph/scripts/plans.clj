@@ -10,10 +10,10 @@
     ## Transition       idempotent reconciliation steps (omitted on pure goal nodes)
 
   Commands:
-    check  [plan] [--plans <dir>] [--json] [--stale]
-    ready  [plan] [--plans <dir>] [--json]
-    status [plan] [--open] [--stale] [--plans <dir>] [--json]
-    graph  [plan] [--plans <dir>] [--format mermaid|dot]
+    [-C <dir>] check  [plan] [--plans <dir>] [--json] [--stale]
+    [-C <dir>] ready  [plan] [--plans <dir>] [--json]
+    [-C <dir>] status [plan] [--open] [--stale] [--plans <dir>] [--json]
+    [-C <dir>] graph  [plan] [--plans <dir>] [--format mermaid|dot]
 
   Everything above `;; The shell` is pure: it takes values and returns new ones."
   (:require [babashka.cli :as cli]
@@ -44,7 +44,7 @@
 (def index-prefix-re #"^(\d+)\s+(.*)$")
 (def default-plans-dir "plans")
 (def usage-line
-  "usage: plans <check|ready|status|graph> [plan] [--open] [--stale] [--json] [--format mermaid|dot] [--plans <dir>]")
+  "usage: plans [-C <dir>] <check|ready|status|graph> [plan] [--open] [--stale] [--json] [--format mermaid|dot] [--plans <dir>]")
 
 ;; Validation helpers and closed 6-field Malli frontmatter schema
 
@@ -1072,54 +1072,89 @@
             :coerce :boolean
             :desc "Show usage help"}})
 
+(defn extract-dir-args
+  "Extract repeatable `-C <dir>` (or `-C<dir>`) flags from `argv`, returning `{:dirs [...] :rest [...]}` or `{:error ...}`."
+  [argv]
+  (loop [xs (vec argv)
+         dirs []
+         rest-args []]
+    (if (empty? xs)
+      {:dirs dirs :rest rest-args}
+      (let [arg (first xs)
+            tail (subvec xs 1)]
+        (cond
+          (= "--" arg)
+          {:dirs dirs :rest (into rest-args xs)}
+
+          (= "-C" arg)
+          (if (empty? tail)
+            {:error "-C requires a directory argument"}
+            (let [d (first tail)]
+              (if (str/blank? d)
+                {:error "-C requires a directory argument"}
+                (recur (subvec tail 1) (conj dirs d) rest-args))))
+
+          (and (str/starts-with? arg "-C") (> (count arg) 2))
+          (let [d (subs arg 2)]
+            (if (str/blank? d)
+              {:error "-C requires a directory argument"}
+              (recur tail (conj dirs d) rest-args)))
+
+          :else
+          (recur tail dirs (conj rest-args arg)))))))
+
 (defn parse-args
   "Parse CLI arguments using `babashka.cli` into an options map or `{:error ...}`."
   [argv]
-  (try
-    (let [{:keys [opts args]} (cli/parse-args argv {:spec cli-spec :restrict true})
-          [cmd plan-filter & extra] args
-          fmt (:format opts)]
-      (cond
-        (:help opts)
-        {:help true}
+  (let [{:keys [dirs rest error]} (extract-dir-args argv)]
+    (if error
+      {:error error}
+      (try
+        (let [{:keys [opts args]} (cli/parse-args rest {:spec cli-spec :restrict true})
+              [cmd plan-filter & extra] args
+              fmt (:format opts)]
+          (cond
+            (:help opts)
+            {:help true}
 
-        (nil? cmd)
-        {:error usage-line}
+            (nil? cmd)
+            {:error usage-line}
 
-        (not (contains? #{"check" "ready" "status" "graph"} cmd))
-        {:error (str "unknown command: " cmd)}
+            (not (contains? #{"check" "ready" "status" "graph"} cmd))
+            {:error (str "unknown command: " cmd)}
 
-        (seq extra)
-        {:error (str "unexpected argument: " (first extra))}
+            (seq extra)
+            {:error (str "unexpected argument: " (first extra))}
 
-        (and (:open opts) (not= "status" cmd))
-        {:error "--open is only valid with status"}
+            (and (:open opts) (not= "status" cmd))
+            {:error "--open is only valid with status"}
 
-        (and (:stale opts) (not (contains? #{"check" "status"} cmd)))
-        {:error "--stale is only valid with check or status"}
+            (and (:stale opts) (not (contains? #{"check" "status"} cmd)))
+            {:error "--stale is only valid with check or status"}
 
-        (and (:json opts) (not (contains? #{"check" "ready" "status"} cmd)))
-        {:error "--json is only valid with check, ready, or status"}
+            (and (:json opts) (not (contains? #{"check" "ready" "status"} cmd)))
+            {:error "--json is only valid with check, ready, or status"}
 
-        (and fmt (not= "graph" cmd))
-        {:error "--format is only valid with graph"}
+            (and fmt (not= "graph" cmd))
+            {:error "--format is only valid with graph"}
 
-        (and fmt (not (contains? #{"mermaid" "dot"} fmt)))
-        {:error (str "--format must be mermaid or dot, got: " fmt)}
+            (and fmt (not (contains? #{"mermaid" "dot"} fmt)))
+            {:error (str "--format must be mermaid or dot, got: " fmt)}
 
-        (str/blank? (:plans opts))
-        {:error "--plans requires a directory argument"}
+            (str/blank? (:plans opts))
+            {:error "--plans requires a directory argument"}
 
-        :else
-        {:command cmd
-         :plan-filter plan-filter
-         :open-only? (boolean (:open opts))
-         :stale? (boolean (:stale opts))
-         :json? (boolean (:json opts))
-         :format (or fmt "mermaid")
-         :plans (:plans opts)}))
-    (catch clojure.lang.ExceptionInfo e
-      {:error (ex-message e)})))
+            :else
+            {:command cmd
+             :plan-filter plan-filter
+             :open-only? (boolean (:open opts))
+             :stale? (boolean (:stale opts))
+             :json? (boolean (:json opts))
+             :format (or fmt "mermaid")
+             :plans (:plans opts)
+             :dirs dirs}))
+        (catch clojure.lang.ExceptionInfo e
+          {:error (ex-message e)})))))
 
 ;; The shell: the only functions that touch the file system, git, or streams
 
@@ -1200,14 +1235,18 @@
 
 (defn compute-staleness
   "Compute `{node-id stale-info}` for all selected nodes when `--stale` is requested."
-  [root graph plan-filter]
-  (let [repo-dir (or (fs/parent (fs/canonicalize root)) root)
-        nodes (select-nodes graph plan-filter)]
-    (into {}
-          (keep (fn [n]
-                  (when-let [info (check-node-staleness repo-dir n)]
-                    [(:id n) info]))
-                nodes))))
+  ([root graph plan-filter]
+   (compute-staleness root graph plan-filter nil))
+  ([root graph plan-filter working-dir]
+   (let [repo-dir (if working-dir
+                    (fs/canonicalize working-dir)
+                    (or (fs/parent (fs/canonicalize root)) root))
+         nodes (select-nodes graph plan-filter)]
+     (into {}
+           (keep (fn [n]
+                   (when-let [info (check-node-staleness repo-dir n)]
+                     [(:id n) info]))
+                 nodes)))))
 
 (defn staleness-warnings [graph stale-map]
   (vec
@@ -1228,6 +1267,30 @@
     (filterv #(= plan-filter (:plan %)) load-problems)
     load-problems))
 
+(defn resolve-working-dir
+  "Resolve a sequence of `-C <dir>` paths left-to-right (matching `git -C` semantics).
+  Returns `{:dir <path-or-nil>}` or `{:error <message>}` if any step is not an existing directory."
+  [dirs]
+  (reduce (fn [{:keys [dir]} next-dir]
+            (let [next-path (fs/path next-dir)
+                  resolved (cond
+                             (fs/absolute? next-path) next-path
+                             dir (fs/path dir next-path)
+                             :else next-path)]
+              (if (fs/directory? resolved)
+                {:dir resolved}
+                (reduced {:error (str "cannot change to '" next-dir "': no such directory")}))))
+          {:dir nil}
+          dirs))
+
+(defn resolve-plans-root
+  "Resolve `plans-dir` relative to optional `-C` `working-dir`."
+  [working-dir plans-dir]
+  (let [p (fs/path plans-dir)]
+    (if (and working-dir (not (fs/absolute? p)))
+      (fs/path working-dir p)
+      p)))
+
 (defn -main [& argv]
   (let [parsed (parse-args argv)]
     (cond
@@ -1239,71 +1302,74 @@
       (do (binding [*out* *err*] (println (str "error: " (:error parsed))))
           2)
 
-      (not (fs/directory? (:plans parsed)))
-      (do (binding [*out* *err*] (println (str "error: no plan folder at " (:plans parsed))))
-          2)
-
       :else
-      (let [{:keys [command plan-filter stale? json?]} parsed
-            root (fs/path (:plans parsed))
-            raw (read-plan root plan-filter)]
-        (if (and plan-filter (zero? (:matched-plans raw)))
-          (do (binding [*out* *err*] (println (str "error: no plan named `" plan-filter "`")))
+      (let [{working-dir :dir dir-error :error} (resolve-working-dir (:dirs parsed))]
+        (if dir-error
+          (do (binding [*out* *err*] (println (str "error: " dir-error)))
               2)
-          (let [[graph all-load-problems] (build raw)
-                load-problems (filter-load-problems all-load-problems plan-filter)
-                errors (into load-problems (check graph plan-filter))
-                stale-map (if stale? (compute-staleness root graph plan-filter) {})
-                warnings (if stale? (staleness-warnings graph stale-map) [])]
-            (case command
-              "check"
-              (if json?
-                (do (println (json/generate-string {:ok (empty? errors)
-                                                    :errors errors
-                                                    :warnings warnings}))
-                    (if (seq errors) 1 0))
-                (do (binding [*out* *err*]
-                      (doseq [e errors]
-                        (println (format-problem e)))
-                      (doseq [w warnings]
-                        (println (str "warning: " (format-problem w)))))
-                    (if (seq errors) 1 0)))
+          (let [root (resolve-plans-root working-dir (:plans parsed))]
+            (if (not (fs/directory? root))
+              (do (binding [*out* *err*] (println (str "error: no plan folder at " root)))
+                  2)
+              (let [{:keys [command plan-filter stale? json?]} parsed
+                    raw (read-plan root plan-filter)]
+                (if (and plan-filter (zero? (:matched-plans raw)))
+                  (do (binding [*out* *err*] (println (str "error: no plan named `" plan-filter "`")))
+                      2)
+                  (let [[graph all-load-problems] (build raw)
+                        load-problems (filter-load-problems all-load-problems plan-filter)
+                        errors (into load-problems (check graph plan-filter))
+                        stale-map (if stale? (compute-staleness root graph plan-filter working-dir) {})
+                        warnings (if stale? (staleness-warnings graph stale-map) [])]
+                    (case command
+                      "check"
+                      (if json?
+                        (do (println (json/generate-string {:ok (empty? errors)
+                                                            :errors errors
+                                                            :warnings warnings}))
+                            (if (seq errors) 1 0))
+                        (do (binding [*out* *err*]
+                              (doseq [e errors]
+                                (println (format-problem e)))
+                              (doseq [w warnings]
+                                (println (str "warning: " (format-problem w)))))
+                            (if (seq errors) 1 0)))
 
-              "ready"
-              (if (seq errors)
-                (do (binding [*out* *err*]
-                      (doseq [e errors]
-                        (println (format-problem e))))
-                    1)
-                (do (if json?
-                      (println (json/generate-string (ready-json-data graph plan-filter)))
-                      (do (print (format-ready-report graph plan-filter))
-                          (flush)))
-                    0))
+                      "ready"
+                      (if (seq errors)
+                        (do (binding [*out* *err*]
+                              (doseq [e errors]
+                                (println (format-problem e))))
+                            1)
+                        (do (if json?
+                              (println (json/generate-string (ready-json-data graph plan-filter)))
+                              (do (print (format-ready-report graph plan-filter))
+                                  (flush)))
+                            0))
 
-              "status"
-              (if (seq errors)
-                (do (binding [*out* *err*]
-                      (doseq [e errors]
-                        (println (format-problem e))))
-                    1)
-                (if json?
-                  (do (println (json/generate-string (status-json-data graph (assoc parsed :stale-map stale-map))))
-                      0)
-                  (let [{:keys [output error]} (status-report graph (assoc parsed :stale-map stale-map))]
-                    (if error
-                      (do (binding [*out* *err*] (println (str "error: " error))) 2)
-                      (do (print output) (flush) 0)))))
+                      "status"
+                      (if (seq errors)
+                        (do (binding [*out* *err*]
+                              (doseq [e errors]
+                                (println (format-problem e))))
+                            1)
+                        (if json?
+                          (do (println (json/generate-string (status-json-data graph (assoc parsed :stale-map stale-map))))
+                              0)
+                          (let [{:keys [output error]} (status-report graph (assoc parsed :stale-map stale-map))]
+                            (if error
+                              (do (binding [*out* *err*] (println (str "error: " error))) 2)
+                              (do (print output) (flush) 0)))))
 
-              "graph"
-              (if (seq errors)
-                (do (binding [*out* *err*]
-                      (doseq [e errors]
-                        (println (format-problem e))))
-                    1)
-                (do (print (graph-report graph parsed))
-                    (flush)
-                    0)))))))))
+                      "graph"
+                      (if (seq errors)
+                        (do (binding [*out* *err*]
+                              (doseq [e errors]
+                                (println (format-problem e))))
+                            1)
+                        (do (print (graph-report graph parsed))
+                            (flush)
+                            0)))))))))))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (System/exit (apply -main *command-line-args*)))

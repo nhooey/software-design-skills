@@ -12,8 +12,8 @@ A skill and Nix-packaged Babashka CLI (`plans`) for modeling project plans as do
 ## Usage
 
 ```bash
-plans check  [plan] [--plans plans] [--json] [--stale]
-plans ready  [plan] [--plans plans] [--json]
-plans status [plan] [--open] [--stale] [--plans plans] [--json]
-plans graph  [plan] [--plans plans] [--format mermaid|dot]
+plans [-C <dir>] check  [plan] [--plans plans] [--json] [--stale]
+plans [-C <dir>] ready  [plan] [--plans plans] [--json]
+plans [-C <dir>] status [plan] [--open] [--stale] [--plans plans] [--json]
+plans [-C <dir>] graph  [plan] [--plans plans] [--format mermaid|dot]
 ```
