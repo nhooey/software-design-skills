@@ -464,3 +464,36 @@
                (get codes-by-where "p/02 Missing desired/_0-overview.md")))
         (is (= #{"goal-has-transition" "goal-missing-desired"}
                (get codes-by-where "p/03 Legacy goal/goal.md")))))))
+
+(deftest sentence-case-plan-directories-preserve-name-in-cross-plan-ids
+  (with-temp-plan
+    (fn [root]
+      (write-node root "Standalone plans CLI" "_0-overview"
+                  {:state "in-progress" :needs ["first-leaf"]}
+                  {:title "Standalone plans CLI" :sections ["Desired state"]})
+      (write-node root "Standalone plans CLI" "01 First leaf"
+                  {:state "implemented"})
+      (write-node root "Composable CLI wrappers" "_0-overview"
+                  {:state "approved" :needs ["second-leaf"]}
+                  {:title "Composable CLI wrappers" :sections ["Desired state"]})
+      (write-node root "Composable CLI wrappers" "01 Second leaf"
+                  {:state "approved" :needs ["Standalone plans CLI/first-leaf"]})
+      (is (= [0 "" ""] (run-cmd root "check")))
+      (is (= [0 "" ""] (run-cmd root "check" ["Composable CLI wrappers"])))
+      (let [[code out err] (run-cmd root "status" ["Standalone plans CLI"])]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "Standalone plans CLI/ (🟡 1/2 done)")))
+      (let [[code out err] (run-cmd root "ready")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "Composable CLI wrappers/second-leaf — Second leaf")))
+      (let [[code out err] (run-cmd root "graph")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "subgraph sg_standalone_plans_cli[\"Standalone plans CLI\"]"))
+        (is (str/includes? out "n_standalone_plans_cli_first_leaf --> n_composable_cli_wrappers_second_leaf")))
+      (let [[code out err] (run-cmd root "graph" ["--format" "dot"])]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "\"Standalone plans CLI/first-leaf\" -> \"Composable CLI wrappers/second-leaf\";"))))))

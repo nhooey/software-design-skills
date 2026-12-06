@@ -27,6 +27,7 @@ Never repeat volatile counts, node states, leaf inventories, or git SHAs in pros
 
 ## Reserved filenames and reading order
 
+Name plan directories under `plans/` in sentence case, capitalizing only the first word plus proper nouns and acronyms (for example, `plans/Standalone plans CLI/_0-overview.md` or `plans/Composable CLI wrappers/_0-overview.md`).
 Organize directories under `plans/<plan>/` by domain or workstream rather than by node role, with one orthogonal concern per file.
 Use short 2–4 word signpost names (with optional zero-padded prefixes such as `01 `), and never place a numbered file beside a numbered sibling directory because file viewers sort directories first.
 The `_0-overview.md`, `_1-decisions.md`, and `_data/` names sort in reading order inside alpha-sorted directories-first trees without colliding with `01 ` numbering.
@@ -66,6 +67,7 @@ Every node opens with a YAML frontmatter block and a `# Title` heading (which su
 Regular nodes must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`; `_0-overview.md` nodes must contain `## Desired state` and must not contain `## Transition`.
 Node IDs are scoped to `<plan>` (`<slug>` within the same plan, `<plan>/<slug>` across plans):
 
+- `<plan>` is the exact plan directory name, preserving spaces and capitalization (for example, `Standalone plans CLI/goal` in cross-plan `needs:` or `plans status "Standalone plans CLI"`).
 - Standard leaf files derive `<slug>` from the filename stem with any leading `NN ` stripped and spaces turned to dashes.
 - Plan-root `_0-overview.md` derives `goal` (`<plan>/goal`).
 - Domain `_0-overview.md` derives `<dir-slugs>-goal` by slugifying each parent directory inside `<plan>/` (stripping `NN ` prefixes), joining with `-`, and appending `-goal`.
@@ -99,6 +101,21 @@ Once a plan or domain is approved, wire its `_0-overview.md` `needs:` list to it
 Delete completed plans in git rather than moving them to an archive folder, promoting any lasting architectural rationale into repository docs or ADRs (`git log` is the plan archive).
 
 - **Shape on the first pass:** apply `writing-hygiene` while drafting overviews and leaves: draw branching domain DAGs as Mermaid `flowchart LR`, put multi-target comparisons and option specs in tables, convert three-plus inline runs into lists, and isolate Rabbit Holes or breaking caveats in `> [!WARNING]` callouts.
+
+### Commit timing and PR titles
+
+1. **Commit new plans before implementation:** commit (and open a PR in PR-gated repos) a new plan before writing implementation code so the spec is reviewed separately from code diffs.
+2. **Commit plan updates with their matching implementation:** when executing a plan, commit leaf state transitions (`approved` -> `in-progress` -> `implemented`) and leaf refinements in the same commit or PR as the implementation that satisfies them, rather than opening separate status-only PRs.
+3. **Prefix plan-only PRs with `Plan: <action>: <Plan name>`:** use parallel imperative verbs for plan-only PRs, and keep normal Conventional Commit titles for implementation PRs that include plan updates alongside code.
+
+| PR title                    | Use when                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `Plan: create: <Plan name>` | Drafting a new plan before implementation.                                           |
+| `Plan: update: <Plan name>` | Revising plan scope, nodes, or approvals with no code changes.                       |
+| `Plan: close: <Plan name>`  | Deleting a completed plan after all deliverables land (promoting lasting rationale). |
+| `Plan: drop: <Plan name>`   | Abandoning or removing a rejected or superseded plan.                                |
+
+In repos that enforce Conventional Commits on commit subjects, keep the commit subject as `docs(plans): ...` while the plan-only PR title uses `Plan: <action>: <Plan name>`.
 
 ## CLI
 

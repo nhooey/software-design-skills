@@ -5,7 +5,7 @@ min-era: 2024
 
 # Worked example
 
-Example L3 leaf node demonstrating frontmatter and inline sections:
+Example L3 leaf node (`plans/Standalone plans CLI/01 Plan CLI validation.md`) demonstrating frontmatter and inline sections:
 
 ```markdown
 ---
