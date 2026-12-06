@@ -349,13 +349,23 @@
         (is (str/includes? out "custom-stable-id"))))))
 
 (deftest cli-arg-parsing-defaults-and-errors
-  (is (= {:command "check" :plan-filter nil :open-only? false :stale? false :json? false :format "mermaid" :plans "plans"}
+  (is (= {:command "check" :plan-filter nil :open-only? false :stale? false :json? false :format "mermaid" :plans "plans" :dirs []}
          (plans/parse-args ["check"])))
-  (is (= {:command "status" :plan-filter "my-plan" :open-only? true :stale? true :json? true :format "mermaid" :plans "custom/plans"}
+  (is (= {:command "status" :plan-filter "my-plan" :open-only? true :stale? true :json? true :format "mermaid" :plans "custom/plans" :dirs []}
          (plans/parse-args ["status" "my-plan" "--open" "--stale" "--json" "--plans" "custom/plans"])))
-  (is (= {:command "graph" :plan-filter "my-plan" :open-only? false :stale? false :json? false :format "dot" :plans "plans"}
+  (is (= {:command "graph" :plan-filter "my-plan" :open-only? false :stale? false :json? false :format "dot" :plans "plans" :dirs []}
          (plans/parse-args ["graph" "my-plan" "--format" "dot"])))
+  (is (= {:command "check" :plan-filter nil :open-only? false :stale? false :json? false :format "mermaid" :plans "plans" :dirs ["/tmp/repo"]}
+         (plans/parse-args ["-C" "/tmp/repo" "check"])))
+  (is (= {:command "ready" :plan-filter "p" :open-only? false :stale? false :json? true :format "mermaid" :plans "agents/plans" :dirs ["/tmp/a" "sub"]}
+         (plans/parse-args ["-C" "/tmp/a" "-Csub" "ready" "p" "--plans" "agents/plans" "--json"])))
+  (is (= {:command "status" :plan-filter nil :open-only? false :stale? false :json? false :format "mermaid" :plans "plans" :dirs ["/tmp/repo"]}
+         (plans/parse-args ["status" "-C" "/tmp/repo"])))
   (is (:help (plans/parse-args ["--help"])))
+  (is (:help (plans/parse-args ["-C" "/tmp/repo" "--help"])))
+  (is (:error (plans/parse-args ["-C"])))
+  (is (:error (plans/parse-args ["check" "-C"])))
+  (is (:error (plans/parse-args ["-C" "" "check"])))
   (is (:error (plans/parse-args ["unknown"])))
   (is (:error (plans/parse-args ["check" "--open"])))
   (is (:error (plans/parse-args ["ready" "--stale"])))
@@ -497,3 +507,106 @@
         (is (= 0 code))
         (is (= "" err))
         (is (str/includes? out "\"Standalone plans CLI/first-leaf\" -> \"Composable CLI wrappers/second-leaf\";"))))))
+
+(defn- run-raw [& argv]
+  (let [out (java.io.StringWriter.)
+        err (java.io.StringWriter.)
+        code (binding [*out* out
+                       *err* err]
+               (apply plans/-main argv))]
+    [code (str out) (str err)]))
+
+(deftest working-directory-flag-targets-external-repo-and-worktree
+  (let [tmp (fs/create-temp-dir {:prefix "plans-c-flag-test-"})
+        repo (fs/path tmp "repo")
+        nested (fs/path repo "nested" "sub")
+        plans-dir (fs/path repo "plans")
+        custom-plans (fs/path repo "agents" "plans")
+        other-plans (fs/path tmp "other-plans")
+        not-a-dir (fs/path tmp "plain-file.txt")]
+    (try
+      (fs/create-dirs nested)
+      (fs/create-dirs plans-dir)
+      (fs/create-dirs custom-plans)
+      (fs/create-dirs other-plans)
+      (spit (str not-a-dir) "hello\n")
+
+      (write-node plans-dir "demo" "01 Base" {:state "implemented"})
+      (write-node plans-dir "demo" "02 Next" {:state "approved" :needs ["base"]})
+      (write-node custom-plans "custom" "01 Custom step" {:state "approved"})
+      (write-node other-plans "other" "01 Other step" {:state "approved"})
+
+      ;; Basic -C <dir> for check, status, ready, graph
+      (is (= [0 "" ""] (run-raw "-C" (str repo) "check")))
+      (let [[code out err] (run-raw "-C" (str repo) "status")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "demo/ (🟡 1/2 done)"))
+        (is (str/includes? out "🟢 Next `next` [ready]")))
+      (let [[code out err] (run-raw "-C" (str repo) "ready")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "demo/next — Next")))
+      (let [[code out err] (run-raw "-C" (str repo) "graph" "demo")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "n_demo_base --> n_demo_next")))
+
+      ;; Repeatable -C <dir> resolves left-to-right (relative to prior -C, reset on absolute)
+      (is (= [0 "" ""] (run-raw "-C" (str repo) "-C" "nested/sub" "-C" "../.." "check")))
+      (is (= [0 "" ""] (run-raw "-C" (str nested) "-C" (str repo) "check")))
+
+      ;; Relative --plans resolves inside -C; absolute --plans overrides -C
+      (let [[code out err] (run-raw "-C" (str repo) "ready" "--plans" "agents/plans")]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "custom/custom-step — Custom step")))
+      (let [[code out err] (run-raw "-C" (str repo) "ready" "--plans" (str other-plans))]
+        (is (= 0 code))
+        (is (= "" err))
+        (is (str/includes? out "other/other-step — Other step")))
+
+      ;; Invalid -C targets exit 2 (including nonexistent earlier step before a valid absolute path)
+      (let [[code _ err] (run-raw "-C" (str (fs/path tmp "missing")) "check")]
+        (is (= 2 code))
+        (is (str/includes? err "cannot change to")))
+      (let [[code _ err] (run-raw "-C" (str not-a-dir) "check")]
+        (is (= 2 code))
+        (is (str/includes? err "cannot change to")))
+      (let [[code _ err] (run-raw "-C" (str (fs/path tmp "missing")) "-C" (str repo) "check")]
+        (is (= 2 code))
+        (is (str/includes? err "cannot change to")))
+
+      ;; Packaged CLI subprocess check when PLANS_BIN is available
+      (when-let [plans-bin (System/getenv "PLANS_BIN")]
+        (let [res (p/shell {:dir (str tmp) :out :string :err :string :continue true}
+                           plans-bin "-C" (str repo) "ready")]
+          (is (= 0 (:exit res)))
+          (is (= "" (:err res)))
+          (is (str/includes? (:out res) "demo/next — Next"))))
+      (finally
+        (fs/delete-tree tmp)))))
+
+(deftest working-directory-flag-staleness-checks-git-from-c-dir
+  (let [tmp (fs/create-temp-dir {:prefix "plans-c-stale-test-"})
+        custom-plans (fs/path tmp "agents" "plans")]
+    (try
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "init" "-q")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "config" "user.email" "test@example.com")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "config" "user.name" "Test")
+      (spit (str (fs/path tmp "tracked.txt")) "v1\n")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "add" "tracked.txt")
+      (p/shell {:dir (str tmp) :out :string :err :string} "git" "commit" "-q" "-m" "initial")
+      (let [sha (str/trim (:out (p/shell {:dir (str tmp) :out :string} "git" "rev-parse" "--short" "HEAD")))]
+        (spit (str (fs/path tmp "tracked.txt")) "v2\n")
+        (p/shell {:dir (str tmp) :out :string :err :string} "git" "add" "tracked.txt")
+        (p/shell {:dir (str tmp) :out :string :err :string} "git" "commit" "-q" "-m" "update tracked")
+        (write-node custom-plans "p" "stale-node"
+                    {:state "approved" :observed-commit sha :touches ["tracked.txt"]}
+                    {:sections ["Observed state" "Desired state"]})
+        (let [[code out err] (run-raw "-C" (str tmp) "check" "--plans" "agents/plans" "--stale")]
+          (is (= 0 code))
+          (is (= "" out))
+          (is (str/includes? err "warning: p/stale-node.md:"))))
+      (finally
+        (fs/delete-tree tmp)))))

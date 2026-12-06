@@ -120,12 +120,13 @@ In repos that enforce Conventional Commits on commit subjects, keep the commit s
 ## CLI
 
 ```bash
-plans check  [plan] [--plans <dir>] [--json] [--stale]     # validate schema, links, lifecycle, order, cycles
-plans ready  [plan] [--plans <dir>] [--json]               # group unblocked transitions into parallel waves
-plans status [plan] [--open] [--stale] [--plans <dir>] [--json]  # totals line + domain tree with rollups
-plans graph  [plan] [--plans <dir>] [--format mermaid|dot] # export DAG with directory subgraphs
+plans [-C <dir>] check  [plan] [--plans <dir>] [--json] [--stale]     # validate schema, links, lifecycle, order, cycles
+plans [-C <dir>] ready  [plan] [--plans <dir>] [--json]               # group unblocked transitions into parallel waves
+plans [-C <dir>] status [plan] [--open] [--stale] [--plans <dir>] [--json]  # totals line + domain tree with rollups
+plans [-C <dir>] graph  [plan] [--plans <dir>] [--format mermaid|dot] # export DAG with directory subgraphs
 ```
 
+Pass `-C <dir>` (repeatable, matching `git -C <dir>`) to run against another repository or worktree without changing directories.
 Run `plans check` after editing a plan tree.
 For Claude Code post-edit hook wiring and inline preference loading, see [harness/claude-code.md](harness/claude-code.md).
 
