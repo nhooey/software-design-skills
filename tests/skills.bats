@@ -51,17 +51,21 @@ heading_anchors() {
   ((count > 0))
 }
 
-@test "every skill's SKILL.md has a description in its frontmatter" {
-  local skill_md
+@test "every skill's SKILL.md has a single-line description in its frontmatter" {
+  local skill_md desc words
   for skill_md in "$REPO_ROOT"/skills/*/SKILL.md; do
-    run frontmatter_value "$skill_md" description
-    assert_output --regexp '.{40,}'
+    desc="$(frontmatter_value "$skill_md" description)"
+    [[ ${#desc} -ge 40 && ${#desc} -le 150 ]] || fail "$skill_md description length ${#desc} outside 40..150"
+    [[ "$desc" != *$'\n'* ]] || fail "$skill_md description contains embedded newline"
+    words="$(wc -w <<<"$desc" | tr -d ' ')"
+    ((words <= 20)) || fail "$skill_md description has $words words (max 20)"
   done
 }
 
 @test "every relative link in a tracked Markdown file reaches a file or heading" {
   local md target path anchor
-  for md in "$REPO_ROOT"/*.md "$REPO_ROOT"/skills/*/*.md; do
+  shopt -s nullglob
+  for md in "$REPO_ROOT"/*.md "$REPO_ROOT"/skills/*/*.md "$REPO_ROOT"/skills/*/*/*.md; do
     while IFS= read -r target; do
       case "$target" in http://* | https://* | mailto:*) continue ;; esac
       path="${target%%#*}"

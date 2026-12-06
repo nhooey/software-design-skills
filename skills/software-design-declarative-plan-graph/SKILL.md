@@ -1,6 +1,6 @@
 ---
 name: software-design-declarative-plan-graph
-description: Load when writing, updating, reviewing, or closing a project plan, starting work from one, or checking a plan tree. Models plans as a domain-first tree of Markdown nodes under `plans/` with inline observed state, desired state, and transition sections, validated by the `plans` CLI.
+description: Load when creating, updating, starting work from, reviewing, validating, or closing declarative Markdown plans under plans/.
 ---
 
 # Declarative plan graph
@@ -28,7 +28,7 @@ Never repeat volatile counts, node states, leaf inventories, or git SHAs in pros
 ## Reserved filenames and reading order
 
 Organize directories under `plans/<plan>/` by domain or workstream rather than by node role, with one orthogonal concern per file.
-Use short 2–4 word signpost names (with optional zero-padded prefixes such as `01 ...`), and never place a numbered file beside a numbered sibling directory because file viewers sort directories first.
+Use short 2–4 word signpost names (with optional zero-padded prefixes such as `01 `), and never place a numbered file beside a numbered sibling directory because file viewers sort directories first.
 The `_0-overview.md`, `_1-decisions.md`, and `_data/` names sort in reading order inside alpha-sorted directories-first trees without colliding with `01 ` numbering.
 
 - `plans/README.md`: portfolio map rendered automatically by GitHub.
@@ -56,35 +56,11 @@ Read a plan tree top-down in four deterministic steps before editing code or nod
 
 Open `_1-decisions.md` and `_data/` only on demand when a question requires design rationale or raw evidence.
 
-## Inline sections and leaf structure
+## Inline sections, frontmatter, and states
 
 Separate current reality, timeless target invariants, and idempotent steps using Markdown headings inside each node (`## Observed state`, `## Desired state`, and `## Transition`).
 Pure goal nodes (`_0-overview.md`, plus any optional secondary milestone node) omit `## Transition` and require `## Desired state`.
-
-```markdown
----
-state: approved
-needs: [schema-design]
-touches: [scripts/plans.clj]
-observed-commit: 3961067
----
-
-# Plan CLI validation
-
-## Observed state
-
-Frontmatter lacks lifecycle checks and fractal overview validation.
-
-## Desired state
-
-- `plans check` enforces the closed 6-field schema, pure-goal invariants, and lifecycle rules.
-
-## Transition
-
-- Update the schema and validation checks in `scripts/plans.clj`.
-```
-
-## Frontmatter and states
+For a worked leaf example, see [model-tiers/standard.md](model-tiers/standard.md).
 
 Every node opens with a YAML frontmatter block and a `# Title` heading (which supplies the display title).
 Regular nodes must contain at least one of `## Observed state`, `## Desired state`, or `## Transition`; `_0-overview.md` nodes must contain `## Desired state` and must not contain `## Transition`.
@@ -122,9 +98,9 @@ Slice any leaf whose transition is too large to review carefully into smaller, i
 Once a plan or domain is approved, wire its `_0-overview.md` `needs:` list to its child domain overviews or leaf deliverables so the goal closes only when every deliverable is implemented.
 Delete completed plans in git rather than moving them to an archive folder, promoting any lasting architectural rationale into repository docs or ADRs (`git log` is the plan archive).
 
-- **Shape on the first pass:** Apply `writing-hygiene-information-shape` while drafting overviews and leaves rather than mirroring a prose-heavy reference plan: draw branching domain DAGs as Mermaid `flowchart LR`, put multi-target comparisons and option specs in tables, convert three-plus inline runs into lists, and isolate Rabbit Holes or breaking caveats in `> [!WARNING]` callouts.
+- **Shape on the first pass:** apply `writing-hygiene` while drafting overviews and leaves: draw branching domain DAGs as Mermaid `flowchart LR`, put multi-target comparisons and option specs in tables, convert three-plus inline runs into lists, and isolate Rabbit Holes or breaking caveats in `> [!WARNING]` callouts.
 
-## CLI and hook
+## CLI
 
 ```bash
 plans check  [plan] [--plans <dir>] [--json] [--stale]     # validate schema, links, lifecycle, order, cycles
@@ -133,22 +109,17 @@ plans status [plan] [--open] [--stale] [--plans <dir>] [--json]  # totals line +
 plans graph  [plan] [--plans <dir>] [--format mermaid|dot] # export DAG with directory subgraphs
 ```
 
-Run `plans check` after editing a plan tree; `scripts/plans-check-hook.sh` runs `plans check --json` automatically after node edits, skips `README.md`, `_1-decisions.md`, and `_data/`, and never blocks edits.
+Run `plans check` after editing a plan tree.
+For Claude Code post-edit hook wiring and inline preference loading, see [harness/claude-code.md](harness/claude-code.md).
 
-## Your preferences
+## Preferences
 
-!`cat "$(dirname "${CLAUDE_SKILL_DIR}")/software-design-declarative-plan-graph.preferences.md" "${CLAUDE_PROJECT_DIR}/.agents/skills/software-design-declarative-plan-graph.preferences.md" 2>/dev/null || true`
-
-If your environment does not execute the line above, read `software-design-declarative-plan-graph.preferences.md` beside this skill folder and `.agents/skills/software-design-declarative-plan-graph.preferences.md` in the project (project overrides user, user overrides `- Plan root: plans`).
+Read `software-design-declarative-plan-graph.preferences.md` beside this skill folder and `.agents/skills/software-design-declarative-plan-graph.preferences.md` in the project (project overrides user, user overrides `- Plan root: plans`).
 
 ## Related skills
 
 When one of these applies and it is in your skill listing, load it without asking.
 If it is not in your listing, tell the user which skill is missing and ask whether to install it rather than applying it from memory.
 
-- `software-design-declarative-reconciliation`: spec/status, diff/plan/apply, idempotency, and precondition/postcondition reconciliation.
-- `design-hygiene-ideal-then-compromise`: recording compromises taken as proposed plan nodes that name the ideal.
-- `writing-hygiene-declarative-statements`: writing desired state as timeless snapshots and transitions as deltas.
-- `writing-hygiene-progressive-disclosure`: layering totals, actions, groups, and detail in overviews and status output.
-- `writing-hygiene-information-shape`: choosing prose, lists, tables, or diagrams for plan content.
-- `writing-hygiene-hierarchy-and-grouping`: structuring multi-topic nodes and domain directories cleanly.
+- `design-hygiene`: declarative reconciliation (`spec`/`status`, diff/plan/apply) and recording compromises as proposed plan nodes.
+- `writing-hygiene`: writing desired state as timeless snapshots and transitions as deltas, layering totals, actions, groups, and detail in overviews and status output, choosing prose, lists, tables, or diagrams, and structuring multi-topic nodes and domain directories cleanly.

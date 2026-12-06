@@ -63,6 +63,10 @@
         # commands.md, ...); by default only SKILL.md, references/ and
         # scripts/ are installed. Lower-case names only, so a skill's
         # README.md stays in the repo for people instead of being installed.
+        extraDirs = [
+          "harness"
+          "model-tiers"
+        ];
         extraFiles = [ "[a-z]*.md" ];
         # Name the aggregate by owner+topic (agent-skills-nhooey-software-design-all)
         # rather than the owner-wide `agent-skills-nhooey-all`. The owner-wide
