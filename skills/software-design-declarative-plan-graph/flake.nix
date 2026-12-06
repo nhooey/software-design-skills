@@ -16,5 +16,9 @@
       source = import ../../source.nix;
       skillName = "software-design-declarative-plan-graph";
       src = ./.;
+      extraDirs = [
+        "harness"
+        "model-tiers"
+      ];
     };
 }
