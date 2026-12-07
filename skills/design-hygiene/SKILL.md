@@ -10,20 +10,20 @@ Load the matching reference file below for the decision at hand rather than rely
 
 ## Topics
 
-| Topic                                                                                            | Load when                                                                                      |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| [Language choice](references/language-choice.md)                                                 | Picking a language, runtime, or dependency, or about to reach for Python, JS, or bash by habit |
-| [Shipped defaults](references/shipped-defaults.md)                                               | Designing or reviewing application configuration, layers, merge rules, or format choice        |
-| [Declarative reconciliation](references/declarative-reconciliation.md)                           | Building or reviewing sync, restore, or apply tools that reconcile desired vs observed state   |
-| [Ideal, then compromise](references/ideal-then-compromise.md)                                    | Designing a feature or working around a missing library, tool limit, or legacy interface       |
-| [Upstream workaround retirement canaries](references/upstream-workaround-retirement-canaries.md) | Adding or reviewing a workaround for an upstream tool, runtime, or library bug                 |
-| [Find implicit models](references/find-implicit-models.md)                                       | Untangling flag soup, duplicated state, unbounded queues, unsupervised tasks, or protocol bugs |
-| [Data over control flow](references/data-over-control-flow.md)                                   | Writing or reviewing 3+ similar predicate branches, parallel arrays, or repeated key sets      |
-| [Parsers over regular expressions](references/parsers-over-regular-expressions.md)               | Reading, editing, or writing YAML, JSON, TOML, Markdown, HTML, shell, Nix, CSV, or CLI output  |
-| [Names from precedent](references/names-from-precedent.md)                                       | Naming a tool, command, flag, config key, file, package, function, type, or concept            |
-| [Refactoring and prefactoring](references/refactoring-and-prefactoring.md)                       | Starting a change or plan node, or reviewing a commit that mixes refactoring with behaviour    |
-| [No inline files](references/no-inline-files.md)                                                 | Embedding a script, config document, jq program, flake, or git hook inside source code         |
-| [Line breaks for reading](references/line-breaks-for-reading.md)                                 | Formatting multiline lists, calls, structs, conditions, config lists, or formatter rules       |
+| Topic                                                                                            | Load when                                                                                                         |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| [Language choice](references/language-choice.md)                                                 | Picking a language, runtime, or dependency, or about to reach for Python, JS, or bash by habit                    |
+| [Shipped defaults](references/shipped-defaults.md)                                               | Designing or reviewing application configuration, layers, merge rules, or format choice                           |
+| [Declarative reconciliation](references/declarative-reconciliation.md)                           | Building or reviewing sync, restore, or apply tools that reconcile desired vs observed state                      |
+| [Ideal, then compromise](references/ideal-then-compromise.md)                                    | Designing a feature or working around a missing library, tool limit, or legacy interface                          |
+| [Upstream workaround retirement canaries](references/upstream-workaround-retirement-canaries.md) | Adding or reviewing a workaround for an upstream tool, runtime, or library bug                                    |
+| [Find implicit models](references/find-implicit-models.md)                                       | Untangling flag soup, duplicated state, unbounded queues, unsupervised tasks, or protocol bugs                    |
+| [Data over control flow](references/data-over-control-flow.md)                                   | Writing or reviewing 3+ similar predicate branches, parallel arrays, or repeated key sets                         |
+| [Parsers over regular expressions](references/parsers-over-regular-expressions.md)               | Reading, editing, or writing YAML, JSON, TOML, Markdown, HTML, shell, Nix, CSV, or CLI output                     |
+| [Names from precedent](references/names-from-precedent.md)                                       | Naming a tool, command, flag, config key, file, package, function, type, or concept                               |
+| [Refactoring and prefactoring](references/refactoring-and-prefactoring.md)                       | Starting a change or plan node, or reviewing a commit that mixes refactoring with behaviour                       |
+| [No inline files](references/no-inline-files.md)                                                 | Embedding a script, config document, test fixture file, jq program, flake, or git hook inside source or test code |
+| [Line breaks for reading](references/line-breaks-for-reading.md)                                 | Formatting multiline lists, calls, structs, conditions, config lists, or formatter rules                          |
 
 ## Core local invariants
 
@@ -31,7 +31,7 @@ Load the matching reference file below for the decision at hand rather than rely
 - **Pure functional core, thin effectful shell:** immutable data, expressions over statements, errors as values in the core, and pinned Nix dependencies.
 - **One complete shipped defaults file:** no defaults in code; sparse user overrides merge maps recursively and replace lists whole; named collections split into alias-keyed definitions and ordered uses without `enabled` keys.
 - **Parsers over regex:** parse structured formats and machine-readable CLI output with a real parser and write them with a serializer.
-- **No inline files:** keep scripts, configs, and hooks in standalone files with proper extensions and include them.
+- **No inline files:** keep scripts, configs, test fixture files, and hooks in standalone files with proper extensions and include them, ignoring local inline-file precedent; use standalone templates for simple dynamic cases and ask the user or use a serializer for complicated ones.
 - **Ideal first, recorded compromises:** design the ideal end state first, put each shortcut to the user as a decision, and record accepted compromises as proposed plan nodes with only an ID pointer comment in code.
 - **Upstream workaround retirement canaries:** pair every verified upstream bug workaround with a 3-state canary probe (`0` still-broken, `1` fixed, `2` inconclusive) wired into `nix flake check` when sandbox-safe or an opt-in `tools/check-<upstream>-workarounds` script when host-dependent.
 - **Prefactoring in its own commit:** keep behaviour and tests unchanged in preparatory refactorings, following the project's `Refactor when` preference.
