@@ -30,8 +30,8 @@ Package outputs:
 - `agent-skills-nhooey-software-design-all` — the aggregate of every skill (also `default`)
 - `agent-skill-nhooey-design-hygiene`
 - `agent-skill-nhooey-software-design-declarative-plan-graph`
-- `plans` — Nix-wrapped Babashka CLI (`plans check`, `plans ready`, `plans status`, `plans graph`) with pinned classpath
-- `plans-check-hook` — self-contained post-edit hook wrapper invoking `plans`
+
+The standalone `plans` CLI and `plans-check-hook` live in [`github:nhooey/declarative-plans`](https://github.com/nhooey/declarative-plans).
 
 ## Development
 

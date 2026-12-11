@@ -1,5 +1,0 @@
-{:paths ["../../skills/software-design-declarative-plan-graph/scripts" "."]
- :tasks
- {test {:doc "Run the plans CLI and hook tests"
-        :requires ([test-runner :as runner])
-        :task (runner/run)}}}
