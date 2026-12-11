@@ -119,6 +119,8 @@ In repos that enforce Conventional Commits on commit subjects, keep the commit s
 
 ## CLI
 
+Install the standalone `plans` CLI and `plans-check-hook` from `github:nhooey/declarative-plans` (`packages.<system>.plans`, `packages.<system>.plans-check-hook`, or `nix run github:nhooey/declarative-plans -- ...`).
+
 ```bash
 plans [-C <dir>] check  [plan] [--plans <dir>] [--json] [--stale]     # validate schema, links, lifecycle, order, cycles
 plans [-C <dir>] ready  [plan] [--plans <dir>] [--json]               # group unblocked transitions into parallel waves

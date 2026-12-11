@@ -1,13 +1,13 @@
 # software-design-declarative-plan-graph
 
-A skill and Nix-packaged Babashka CLI (`plans`) for modeling project plans as domain-first nested trees of Markdown nodes under `plans/`.
+An agent skill for modeling project plans as domain-first nested trees of Markdown nodes under `plans/`.
 
 ## What it provides
 
 - `SKILL.md`: the declarative plan-graph methodology using domain-first directories, inline `## Observed state` / `## Desired state` / `## Transition` sections, and a minimal 6-field frontmatter schema.
-- `scripts/plans.clj`: Babashka CLI supporting `check`, `ready`, `status`, and `graph` (with `--json`, `--stale`, `--open`, and `--format mermaid|dot`).
-- `scripts/plans_check_hook.clj` and `scripts/plans-check-hook.sh`: self-contained post-edit hook wrapper invoking `plans check --json`.
-- `tests/`: Babashka unit and hook integration tests.
+- `scripts/plans-check-hook.sh`: thin POSIX `sh` post-edit hook shim delegating to `plans-check-hook` or `plans` (exits `0` quietly when absent).
+
+Install the standalone `plans` CLI and `plans-check-hook` from [`github:nhooey/declarative-plans`](https://github.com/nhooey/declarative-plans).
 
 ## Usage
 

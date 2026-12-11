@@ -2,7 +2,7 @@
 
 ## Post-edit hook
 
-`scripts/plans-check-hook.sh` (packaged as `plans-check-hook`) runs `plans check --json` automatically after node edits, skips `README.md`, `_1-decisions.md`, and `_data/`, and never blocks edits.
+`scripts/plans-check-hook.sh` is a thin POSIX shim that delegates to `plans-check-hook` (from `github:nhooey/declarative-plans`) or `plans` (`PLANS_BIN` or `PATH`) after node edits, never blocks edits, and exits `0` quietly when neither tool is installed.
 
 ## Your preferences
 
