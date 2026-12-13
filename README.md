@@ -14,6 +14,7 @@ Skills are built by [`agent-skills-nix`](https://github.com/nhooey/agent-skills-
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`design-hygiene`](skills/design-hygiene/SKILL.md)                                                 | Router skill with on-demand topic references for functional-first language choice, complete shipped defaults with sparse overrides, declarative reconciliation, ideal-then-compromise decisions, upstream workaround retirement canaries, implicit model discovery, data over control flow, parsers over regex, precedent-based naming, prefactoring, no inline files, and readable line breaks. |
 | [`software-design-declarative-plan-graph`](skills/software-design-declarative-plan-graph/SKILL.md) | Model project plans as a domain-first tree of Markdown nodes under `plans/` with inline observed state, desired state, and transition sections, validated by the `plans` CLI.                                                                                                                                                                                                                    |
+| [`software-design-group-by-precedence`](skills/software-design-group-by-precedence/SKILL.md)       | Design grouped tables, trees, and lists with composable facet precedence bars, zero-layout-shift pill controls, click-stable arrival ordering, automatic column hiding, and a pure projection shared across GUI and TUI renderers.                                                                                                                                                               |
 
 ## Install
 
@@ -30,6 +31,7 @@ Package outputs:
 - `agent-skills-nhooey-software-design-all` — the aggregate of every skill (also `default`)
 - `agent-skill-nhooey-design-hygiene`
 - `agent-skill-nhooey-software-design-declarative-plan-graph`
+- `agent-skill-nhooey-software-design-group-by-precedence`
 
 The standalone `plans` CLI and `plans-check-hook` live in [`github:nhooey/declarative-plans`](https://github.com/nhooey/declarative-plans).
 
