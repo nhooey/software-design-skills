@@ -5,7 +5,7 @@ Each skill is a directory under `skills/` with a `SKILL.md`, its own `flake.nix`
 
 ## Build and test
 
-Enter the dev shell with `nix develop`; it installs the dev-shell skills from `skills-devshell/` into `.agents/skills/`, and `menu` lists its commands.
+Enter the dev shell with `nix develop`; `menu` lists its commands, and `.agents/skills.yaml` declares the project's AI skills (reconcile with `nix run github:nhooey/agent-skills-nix#reconcile`).
 
 - `check`: `nix flake check`, the treefmt check and the bats suite.
 - `fmt`: nixfmt, prettier, shfmt and shellcheck over the tree.
