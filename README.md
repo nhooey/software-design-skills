@@ -44,4 +44,4 @@ Enter the dev shell with `nix develop`; `menu` lists its commands, each with a o
 - `design-skills test`: the bats suite under `tests/` alone.
 - `design-skills list`: the skills under `skills/`.
 - `design-skills update-locks [SKILL...]`: each skill's own `flake.lock`.
-- `update-flake`, `update-skills-devshell`: the root and dev-shell skill locks.
+- `update-flake`: update the root `flake.lock`.

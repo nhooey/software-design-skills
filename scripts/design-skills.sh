@@ -19,7 +19,7 @@ Options:
   -h, --help                   Show this help, or a command's help after it
 
 The flake-wide commands are separate dev-shell commands: check, fmt,
-update-flake and update-skills-devshell.
+and update-flake.
 EOF
 }
 
