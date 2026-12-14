@@ -1,6 +1,6 @@
 ---
 name: design-hygiene
-description: Load when designing architecture, picking languages, structuring config defaults, parsing formats, or planning refactors; not for prose or git.
+description: Load for architecture, new subcommands, language choice, config defaults, parsing, data-driven dispatch, or refactoring; not for prose or git.
 ---
 
 # Design hygiene
@@ -30,6 +30,7 @@ Load the matching reference file below for the decision at hand rather than rely
 - **Functional-first language choice:** Nix for config/packaging, Babashka for scripts/glue, Clojure/OCaml/Haskell/Gleam/Elixir for apps and services, Rust for systems, Swift for Apple platforms, POSIX `sh` for hot-path hand-offs, and stdlib Python 3.9 only for portable no-Nix ports.
 - **Pure functional core, thin effectful shell:** immutable data, expressions over statements, errors as values in the core, and pinned Nix dependencies.
 - **One complete shipped defaults file:** no defaults in code; sparse user overrides merge maps recursively and replace lists whole; named collections split into alias-keyed definitions and ordered uses without `enabled` keys.
+- **Data over control flow:** fold 3+ repeated-predicate branches, switch/if-else dispatch chains, parallel arrays, or repeated key sets into one immutable map, registry, or ordered table queried by a small lookup function with an explicit fallback; keep exhaustive `match`/`switch` on closed enums and 2–3 distinct-behaviour branches as control flow.
 - **Parsers over regex:** parse structured formats and machine-readable CLI output with a real parser and write them with a serializer.
 - **No inline files:** keep scripts, configs, test fixture files, and hooks in standalone files with proper extensions and include them, ignoring local inline-file precedent; use standalone templates for simple dynamic cases and ask the user or use a serializer for complicated ones.
 - **Ideal first, recorded compromises:** design the ideal end state first, put each shortcut to the user as a decision, and record accepted compromises as proposed plan nodes with only an ID pointer comment in code.
