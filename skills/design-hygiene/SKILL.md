@@ -1,6 +1,6 @@
 ---
 name: design-hygiene
-description: Load for architecture, language choice, config defaults, parsing, naming, refactoring, reconciliation, workarounds, inline files, or formatting.
+description: Load when designing architecture, picking languages, structuring config defaults, parsing formats, or planning refactors; not for prose or git.
 ---
 
 # Design hygiene
