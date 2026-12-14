@@ -167,24 +167,19 @@
                 touch "$out"
               '';
 
-          # `nix fmt` runs nixfmt over `.nix`, prettier over `.md` / `.yaml`, and
-          # shfmt and shellcheck over `.sh`; the module also surfaces a
-          # `checks.${system}.treefmt` so `nix flake check` fails on any
-          # unformatted file. prettier's includes are pinned to markdown and
-          # YAML so it leaves JSON files alone — add formatters here as other
-          # tracked file types arrive.
+          # `nix fmt` runs nixfmt over `.nix`, yamlfmt over `.yaml` / `.yml`,
+          # markdown-sentence-per-line over `.md`, and shfmt and shellcheck
+          # over `.sh`; the module also surfaces a `checks.${system}.treefmt`
+          # so `nix flake check` fails on any unformatted file.
           treefmt = {
             projectRootFile = "flake.nix";
-            programs.nixfmt.enable = true;
-            programs.prettier.enable = true;
-            programs.shellcheck.enable = true;
-            programs.shfmt.enable = true;
+            programs = {
+              nixfmt.enable = true;
+              shellcheck.enable = true;
+              shfmt.enable = true;
+              yamlfmt.enable = true;
+            };
             settings.formatter = {
-              prettier.includes = [
-                "*.md"
-                "*.yaml"
-                "*.yml"
-              ];
               shellcheck.excludes = [ ".envrc" ];
               markdown-sentence-per-line = {
                 command = pkgs.lib.getExe inputs.document-skills.packages.${system}.markdown-sentence-per-line;
