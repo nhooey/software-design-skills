@@ -7,16 +7,16 @@
 set -eu
 
 if command -v plans-check-hook >/dev/null 2>&1; then
-  exec plans-check-hook "$@"
+	exec plans-check-hook "$@"
 fi
 
 if [ -n "${PLANS_BIN:-}" ]; then
-  [ -x "$PLANS_BIN" ] || exit 0
-  plans_bin=$PLANS_BIN
+	[ -x "$PLANS_BIN" ] || exit 0
+	plans_bin=$PLANS_BIN
 elif command -v plans >/dev/null 2>&1; then
-  plans_bin=$(command -v plans)
+	plans_bin=$(command -v plans)
 else
-  exit 0
+	exit 0
 fi
 
 project_dir=${CLAUDE_PROJECT_DIR:-$PWD}

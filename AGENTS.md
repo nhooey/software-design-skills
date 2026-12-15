@@ -1,7 +1,7 @@
 # software-design-skills
 
 Agent skills for how software is designed, in any language, packaged as a Nix flake: what an application does for its users, such as how it reads its configuration.
-Each skill is a directory under `skills/` with a `SKILL.md`, its own `flake.nix` and `flake.lock`, built by agent-skills-nix.
+Each skill is a directory under `skills/` with a `SKILL.md`, built by agent-skills-nix.
 
 ## Build and test
 
