@@ -1,8 +1,8 @@
 #!/bin/sh
 # Thin PostToolUse (Write|Edit) hook shim: delegates to `plans-check-hook`
-# (from `github:nhooey/declarative-plans`) when on PATH, or falls back to
-# `plans check` via `PLANS_BIN` or `plans` on PATH. Never blocks edits and
-# exits 0 quietly when neither tool is available.
+# when on PATH, or falls back to `plans check` via `PLANS_BIN` or `plans`
+# on PATH. Never blocks edits and exits 0 quietly when neither tool is
+# available or the project has no configured plan root.
 
 set -eu
 
@@ -20,7 +20,11 @@ else
 fi
 
 project_dir=${CLAUDE_PROJECT_DIR:-$PWD}
-[ -d "$project_dir/plans" ] || exit 0
+if [ ! -d "$project_dir/plans" ] &&
+	[ ! -d "$project_dir/agents/plans" ] &&
+	[ ! -f "$project_dir/.agents/skills/software-design-declarative-plan-graph.preferences.md" ]; then
+	exit 0
+fi
 
 cat >/dev/null || true
 "$plans_bin" -C "$project_dir" check || true

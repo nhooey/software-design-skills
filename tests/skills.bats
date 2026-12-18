@@ -18,10 +18,38 @@ frontmatter_value() {
   yq --front-matter=extract ".$2 // \"\"" "$1"
 }
 
+# Strip fenced code blocks (supporting triple- and longer backtick fences so
+# nested Markdown examples stay masked) before scanning headings or links.
+strip_fenced_blocks() {
+  awk '
+    /^[[:space:]]*`{3,}/ {
+      line = $0
+      sub(/^[[:space:]]*/, "", line)
+      ticks = 0
+      while (substr(line, ticks + 1, 1) == "`") ticks++
+      rest = substr(line, ticks + 1)
+      if (!fence) {
+        fence = ticks
+        next
+      } else if (ticks >= fence && rest ~ /^[[:space:]]*$/) {
+        fence = 0
+        next
+      }
+    }
+    !fence { print }
+  ' "$1"
+}
+
+# Print every Markdown link target outside fenced code blocks.
+extract_link_targets() {
+  strip_fenced_blocks "$1" | grep -o '\]([^)]*)' | sed -e 's/^](//' -e 's/)$//' || true
+}
+
 # Print each heading's GitHub anchor: lower-cased, punctuation dropped,
 # spaces turned into dashes.
 heading_anchors() {
-  awk '/^```/ { fence = !fence } !fence && /^#+ / { sub(/^#+ +/, ""); print }' "$1" |
+  strip_fenced_blocks "$1" |
+    awk '/^#+ / { sub(/^#+ +/, ""); print }' |
     tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9 _-]//g' -e 's/ /-/g'
 }
 
@@ -62,6 +90,33 @@ heading_anchors() {
   done
 }
 
+@test "strip_fenced_blocks omits links inside standard and nested code fences" {
+  local md="$BATS_TEST_TMPDIR/sample.md"
+  cat >"$md" <<'EOF'
+Outside [real](SKILL.md)
+
+```markdown
+Inside [fake](missing.md)
+```
+
+````markdown
+Nested [fake-outer](missing-outer.md)
+
+```mermaid
+flowchart LR
+  A --> B
+```
+
+Still nested [fake-inner](missing-inner.md)
+````
+
+After [tail](README.md)
+EOF
+  run extract_link_targets "$md"
+  assert_success
+  assert_output "$(printf 'SKILL.md\nREADME.md')"
+}
+
 @test "every relative link in a tracked Markdown file reaches a file or heading" {
   local md target path anchor
   shopt -s nullglob
@@ -80,6 +135,6 @@ heading_anchors() {
         heading_anchors "$file" | grep -qxF -- "$anchor" ||
           fail "$md links to missing heading #$anchor in $file"
       fi
-    done < <(grep -o '\]([^)]*)' "$md" | sed -e 's/^](//' -e 's/)$//')
+    done < <(extract_link_targets "$md")
   done
 }
