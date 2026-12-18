@@ -2,7 +2,7 @@
 
 ## Post-edit hook
 
-`scripts/plans-check-hook.sh` is a thin POSIX shim that delegates to `plans-check-hook` (from `github:nhooey/declarative-plans`) or `plans` (`PLANS_BIN` or `PATH`) after node edits, never blocks edits, and exits `0` quietly when neither tool is installed.
+`scripts/plans-check-hook.sh` is a thin POSIX `sh` shim that delegates to `plans-check-hook` or `plans` (`PLANS_BIN` or `PATH`) after plan-node edits, never blocks edits, and exits `0` quietly when neither tool is installed or no plan root is configured.
 
 ## Your preferences
 
