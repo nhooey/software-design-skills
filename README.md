@@ -16,6 +16,7 @@ Skills are built by [`agent-skills-nix`](https://github.com/nhooey/agent-skills-
 | [`software-design-acl-policy`](skills/software-design-acl-policy/SKILL.md)                         | Design authorization policies with dual-side role/tag virtualization, fail-closed default-deny additive grants, separated `tagOwners` delegation, unified transport and application capabilities, and source provenance in [`CITATIONS.md`](skills/software-design-acl-policy/CITATIONS.md).                                                                                                   |
 | [`software-design-declarative-plan-graph`](skills/software-design-declarative-plan-graph/SKILL.md) | Model project plans as a domain-first tree of Markdown nodes under `plans/` with four-layer progressive disclosure, implementation-type lenses, inline observed/desired/transition sections, optional `plans` CLI validation, and source provenance in [`CITATIONS.md`](skills/software-design-declarative-plan-graph/CITATIONS.md). |
 | [`software-design-group-by-precedence`](skills/software-design-group-by-precedence/SKILL.md)       | Design grouped tables, trees, and lists with composable facet precedence bars, zero-layout-shift pill controls, click-stable arrival ordering, automatic column hiding, and a pure projection shared across GUI and TUI renderers.                                                                                                                                                               |
+| [`software-design-test-intermediate-representations`](skills/software-design-test-intermediate-representations/SKILL.md) | Design and audit test suites around pure, typed intermediate representations and humble renderers, avoiding brittle string-equality and bloated snapshot tests, with source provenance in [`CITATIONS.md`](skills/software-design-test-intermediate-representations/CITATIONS.md). |
 
 ## Install
 
@@ -34,6 +35,7 @@ Package outputs:
 - `agent-skill-nhooey-software-design-acl-policy`
 - `agent-skill-nhooey-software-design-declarative-plan-graph`
 - `agent-skill-nhooey-software-design-group-by-precedence`
+- `agent-skill-nhooey-software-design-test-intermediate-representations`
 
 The standalone `plans` CLI and `plans-check-hook` live in [`github:nhooey/declarative-plans`](https://github.com/nhooey/declarative-plans).
 
