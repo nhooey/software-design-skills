@@ -17,6 +17,7 @@ The Markdown convention works standalone with Git in any language, build system,
 - **Archetype-tailored Layer 3:** pick the Layer-3 guide artifact, invariants, and `### Check` criteria matching the work archetype instead of forcing one boilerplate template onto every plan [[7]](CITATIONS.md#7-spec-driven-development).
 - **Distinct node sections, zero leaf triplication:** `_0-overview.md` and milestone gate nodes declare `## Desired state` + `### Check` and forbid `## Transition` (non-node docs forbid frontmatter `state:`); L3 leaves keep `## Observed state` to a `1–3` sentence delta anchor, `## Desired state` + `### Check` to timeless behavioral postconditions, and `## Transition` to short ordered non-obvious steps [[6]](CITATIONS.md#6-kubernetes-declarative-object-management).
 - **Spec-first lifecycle and clean closure:** commit new plans before code, bundle leaf state updates with matching implementation commits/PRs, delete completed plans in Git after promoting lasting rationale to docs or ADRs, and split externally blocked tails into a lightweight follow-on node or canary [[5]](CITATIONS.md#5-markdown-architectural-decision-records-madr).
+- **Reuse-ladder gate before `Plan: create`:** run `design-hygiene`'s `references/reuse-and-sustainability-ladder.md` during plan authoring and review, record a compact sub-capability → tier / pinned library / verified public API entry-point table in `_1-decisions.md` before finishing `Plan: create`, and reject plans in review that leave non-trivial sub-capabilities unresearched.
 
 ## Reference guides
 
@@ -34,7 +35,7 @@ The Markdown convention works standalone with Git in any language, build system,
 | L0 Portfolio | `plans/README.md` | Non-node doc | Plan-root note, `## Active plans` (`Plan`, `Kind`, `Essence`), `## Boundaries & cross-plan order`. |
 | L1 Plan | `plans/<plan>/_0-overview.md` | Pure goal DAG | Four-layer overview: thesis + `Before → After` + static scope, open decisions, `## Desired state` + `### Check`, `## Scope boundaries`, `## Architecture and domains`. |
 | L2 Domain | `plans/<plan>/<domain>/_0-overview.md` | Pure goal DAG | Optional subsystem contract, domain `### Non-Goals`, leaf split, `## Desired state` + `### Check` (omit for trivial 1–2 leaf folders). |
-| Rationale | `_1-decisions.md` (at L1 or L2) | Non-node doc | Optional settled ADRs and honest `Alternatives Considered`. |
+| Rationale | `_1-decisions.md` (at L1 or L2) | Non-node doc | Settled ADRs, honest `Alternatives Considered`, and the required reuse-ladder sub-capability table (omit only when a plan has no non-trivial sub-capabilities or design decisions). |
 | Evidence | `_data/` (at any depth inside a plan) | Ignored tree | Optional raw inventories, benchmarks, snapshots, and fixtures exempt from DAG discovery. |
 | L3 Leaf | `plans/<plan>/[<domain>/]<node>.md` | Action node | Concrete reconciliation unit with `## Observed state`, `## Desired state` + `### Check`, and `## Transition`. |
 
@@ -82,7 +83,5 @@ Read `software-design-declarative-plan-graph.preferences.md` beside this skill f
 
 ## Related skills
 
-Optional companions (this skill works standalone when none are installed):
-
-- `design-hygiene`: declarative reconciliation (`spec`/`status`, diff/plan/apply) and recording accepted compromises as `state: proposed` plan nodes.
-- `writing-hygiene`: timeless snapshot prose, progressive disclosure, and comparison tables.
+- **`design-hygiene` (required for plan authoring and review):** run `references/reuse-and-sustainability-ladder.md` before finishing `Plan: create` and during plan review; also covers declarative reconciliation (`spec`/`status`, diff/plan/apply) and recording accepted compromises as `state: proposed` plan nodes.
+- **`writing-hygiene` (optional companion):** timeless snapshot prose, progressive disclosure, and comparison tables.
