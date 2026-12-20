@@ -168,9 +168,19 @@ Owns signing-key generation, overlap-window JWKS publication, and refresh-token 
 ## Rationale document (`_1-decisions.md`)
 
 Omit frontmatter `state:` so lifecycle state stays strictly inside the DAG; list only serious alternatives a competent engineer would propose alongside the concrete constraint rejecting each one [[1]](../CITATIONS.md#1-design-docs-at-google) [[5]](../CITATIONS.md#5-markdown-architectural-decision-records-madr).
+Before finishing `Plan: create`, run `design-hygiene`'s `references/reuse-and-sustainability-ladder.md` for every non-trivial sub-capability and record the result in a compact `Sub-capability` | `Tier` | `Pinned library / tool` | `Verified public API entry point` table in `_1-decisions.md`.
+During plan review, reject any plan that leaves non-trivial sub-capabilities unresearched or omits verified public API entry points.
 
 ```markdown
 # Decisions — OAuth token rotation
+
+## Reuse and dependency verification
+
+| Sub-capability | Tier | Pinned library / tool | Verified public API entry point |
+| --- | --- | --- | --- |
+| Ed25519 JWT signing and JWKS export | 4 | `jose-rs` `0.8` | `jwk::JwkSet::to_json`, `jws::sign_ed25519` |
+| Leader-leased rotation lock | 2 | Internal `acme-lease` crate | `lease::LeaseGuard::try_acquire` |
+| Refresh-family atomic revocation | 1 | PostgreSQL `SELECT ... FOR UPDATE` | Native SQL transaction via existing `sqlx` pool |
 
 ## Asymmetric algorithm: Ed25519 over RS256
 

@@ -30,6 +30,18 @@ Scale live verification to the size of the task before stepping down a tier:
 
 When a brief asks for a bespoke implementation and live research finds a higher-tier fit, report the fit to the brief's author before departing from it.
 
+## Public-API surface verification
+
+Before selecting a Tier 4 library, live-verify its public API surface against every sub-requirement rather than only its headline capability.
+Check official documentation, Javadoc, crate docs, or exported module signatures to confirm that each required operation is publicly callable and stable.
+A headline library often hides useful internals behind private or package-private visibility (for example, an HTML5 library such as `jsoup` exposes DOM querying while keeping its internal CSS selector evaluator package-private, requiring a companion CSS parser library rather than hand-rolling one).
+Whenever the headline library does not expose a clean public entry point for a sub-capability, re-run the ladder for that sub-capability instead of dropping straight to Tier 5 bespoke code.
+
+## Sandboxed mid-implementation escalation
+
+When an implementer inside a network-restricted sandbox hits an unplanned parsing, validation, or serialization sub-problem larger than roughly 50 lines of code, stop rather than silently hand-rolling a Tier 5 implementation.
+Escalate the sub-capability to the parent agent or coordinator so it can perform live Tier 4 research and verify public APIs before implementation continues.
+
 ## Explicit compromise disclosure
 
 Whenever a task falls back to a lower-sustainability tier (especially Tier 5 bespoke code or an unfactored workaround), never take the fallback silently.
