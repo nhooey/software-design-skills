@@ -70,30 +70,23 @@ The recorded proposed plan node:
 
 ```markdown
 ---
-title: Write a Babashka TOML library
 state: proposed
-kind: implementation
-part-of: release-tool-reads-its-config
 touches: [src/release/config.clj]
 ---
 
 # Write a Babashka TOML library
 
-## The ideal
+## Observed state
 
-Babashka programs read and write TOML with a library in its own
-repository, packaged in Nix, and the release tool reads
-`release.toml` through it.
+`release.config/read-config` shells out to `taplo get -o json` on `release.toml` and parses the JSON, requiring `taplo` on `PATH`.
 
-## Done instead
+## Desired state
 
-`release.config/read-config` runs `taplo get -o json` on `release.toml` and
-parses the JSON, so the release tool needs `taplo` on its path.
+Babashka programs read and write TOML through a standalone Nix-packaged Babashka TOML library, and `release.config/read-config` parses `release.toml` directly in-process without `taplo`.
 
-## Done when
+### Check
 
-`release.config/read-config` calls the library, `taplo` is gone from the
-release tool's runtime inputs, and no comment names this node.
+- `release.config/read-config` calls the library, `taplo` is absent from runtime inputs, `plans check` passes, and zero `;; Compromise: plan node write-babashka-toml-library` comments remain.
 ```
 
 The pointer comment in code (only the node ID, never prose or dates):

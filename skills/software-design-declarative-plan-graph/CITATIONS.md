@@ -56,3 +56,33 @@ This file uses an uppercase filename so skill packagers that ship only lowercase
 - **Source:** Simon Brown, [*The C4 model for visualising software architecture*](https://c4model.com/).
 - **Key ideas:** Organize architectural views as a sequence of zoom levels (System Context, Container, Component, Code) where each level serves a distinct audience and owns one level of abstraction.
 - **Applied here:** Shapes the four-level fractal plan tree (`L0 Portfolio` → `L1 Plan` → `L2 Domain` → `L3 Leaf`) and the top-down agent reading protocol.
+
+## 10. Diátaxis Documentation Framework
+
+- **Source:** Daniele Procida, [_Diátaxis: A Systematic Approach to Technical Documentation Authoring_](https://diataxis.fr/).
+- **Attribution:** Separates cognitive modes across plan artifacts so explanatory trade-offs (`_1-decisions.md`), raw reference data (`_data/`), declarative target contracts (`## Desired state`), and procedural convergence steps (`L3` `## Transition`) stay distinct.
+
+## 11. OpenSpec
+
+- **Source:** Fission AI, [_OpenSpec: Spec-Driven Development for AI Coding Assistants_](https://github.com/Fission-AI/OpenSpec).
+- **Attribution:** Informs brownfield delta framing (`ADDED` / `MODIFIED` / `REMOVED` expressed via `+`/`-` `diff` blocks and `Surface | Before | After` tables) in transient change plans without maintaining a permanent shadow spec tree.
+
+## 12. Superpowers (`writing-plans`)
+
+- **Source:** Jesse Vincent, [_Superpowers — `writing-plans` skill_](https://github.com/obra/superpowers/blob/main/skills/writing-plans/SKILL.md).
+- **Attribution:** Informs upfront file- and module-structure decomposition maps (`create` / `modify` / `retire` trees with one-line ownership roles) when layout boundaries shift.
+
+## 13. GitHub Spec Kit
+
+- **Source:** GitHub, [_Spec Kit (`plan-template.md`)_](https://github.com/github/spec-kit/blob/main/templates/plan-template.md).
+- **Attribution:** Informs concrete source-tree layout sketches and upfront hard-constraint gates in technical plan overviews without adopting multi-file `- [ ]` task checklists.
+
+## 14. gstack (`plan-eng-review`)
+
+- **Source:** Garry Tan, [_gstack — `plan-eng-review` skill_](https://github.com/garrytan/gstack).
+- **Attribution:** Informs locking down software component boundaries, runtime dataflow, and failure/trust seams via explicit architecture diagrams before implementation rather than diagramming task execution order.
+
+## 15. Kiro Specs and EARS Postconditions
+
+- **Source:** AWS, [_Kiro Specs Documentation (Requirements, Design, and EARS Notation)_](https://kiro.dev/docs/specs/) (building on Alistair Mavin et al., _Easy Approach to Requirements Syntax_, 2009).
+- **Attribution:** Informs stimulus-response postcondition phrasing (`When <trigger>, <component> <verifiable outcome>`) for edge-case and fail-closed `## Desired state` invariants and protocol `sequenceDiagram` sketches.
