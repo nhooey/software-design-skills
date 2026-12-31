@@ -27,7 +27,7 @@ Lead with the quick option only when the compromise stays ephemeral; choosing th
 
 Record each accepted compromise as a `state: proposed` node in the repository's plan graph:
 
-- **ID and title name the ideal work** (for example, `write-babashka-toml-library`), `touches` lists the stopgap files, and the body states `## The ideal`, `## Done instead`, and `## Done when`.
+- **Filename/ID and `# Title` name the ideal work** (for example, `Write a Babashka TOML library.md` → `write-babashka-toml-library` under the repo's plan root, per `software-design-declarative-plan-graph`), frontmatter sets `state: proposed` and `touches:` on the stopgap files, `## Observed state` states what was done instead, and `## Desired state` + `### Check` state the ideal end state and retirement check.
 - **Code holds only a pointer comment with the node ID** (`;; Compromise: plan node <id>`), never rationale, dates, or "temporary until" notes.
 - **Closing:** when the ideal lands, remove the stopgap and all pointer comments in the same change and close the node as `implemented`; if judged permanent, close as `dropped`/`rejected` and remove pointer comments.
 - See [../model-tiers/standard.md](../model-tiers/standard.md#ideal-then-compromise-missing-library) for a worked missing-library example.
